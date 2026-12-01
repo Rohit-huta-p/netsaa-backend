@@ -30,7 +30,7 @@ const CORS_ORIGINS = [
     'http://localhost:8085',
     'https://netsaa.onrender.com',
     'https://netsaa.com',
-    'https://www.netsaa.com',
+    'https://www.netsaa.com', 'https://netsa.app', 'https://www.netsa.app',
 ];
 app.use(cors({
     origin: (origin, callback) => {
