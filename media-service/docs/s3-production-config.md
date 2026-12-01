@@ -126,14 +126,18 @@ export const s3Client = new S3Client({
 
 ### Production CORS Policy
 
+> [!CAUTION]
+> **List BOTH the apex and the `www` of every frontend domain.** `https://netsaa.com` and `https://www.netsaa.com` are **different Origins** to the browser — listing only one means the pre-signed PUT's preflight returns **403** from the other, and the browser reports it as **"Network error during upload"** (not an obvious CORS message). This exact gap — apex `netsaa.com` missing while `www` was present — silently broke **mobile** cover uploads on 2026-12-02: desktop (on `www`) worked, phones (on the bare `netsaa.com`) failed. See memory `netsa-media-s3-setup`.
+
 ```json
 [
   {
     "ID": "AllowFrontendUploads",
     "AllowedOrigins": [
+      "https://netsaa.com",
+      "https://www.netsaa.com",
       "https://netsa.app",
-      "https://www.netsa.app",
-      "https://admin.netsa.app"
+      "https://www.netsa.app"
     ],
     "AllowedMethods": [
       "GET",
@@ -154,6 +158,9 @@ export const s3Client = new S3Client({
   }
 ]
 ```
+
+> [!NOTE]
+> **Current live reality (2026-12-02):** production (`netsaa.com`) actually uploads to the **dev** bucket **`netsa-media-dev-1`** in **`ap-southeast-2`** — NOT `netsa-media-prod`/`ap-south-1` as the rest of this doc assumes (`CDN_BASE_URL` is empty, so stored URLs are raw `https://netsa-media-dev-1.s3.ap-southeast-2.amazonaws.com/<key>`). Its live CORS `AllowedOrigins` are the four domains above **plus** `http://localhost:{3000,8081,8085,19006}`, with `AllowedHeaders: ["*"]`. When prod is eventually pointed at a real prod bucket, replicate these exact origins (apex + www) on it first, or uploads will 403.
 
 ### Development CORS Policy
 
@@ -204,7 +211,7 @@ aws s3api put-bucket-cors \
     "CORSRules": [
       {
         "ID": "AllowFrontendUploads",
-        "AllowedOrigins": ["https://netsa.app", "https://www.netsa.app"],
+        "AllowedOrigins": ["https://netsaa.com", "https://www.netsaa.com", "https://netsa.app", "https://www.netsa.app"],
         "AllowedMethods": ["GET", "PUT", "HEAD"],
         "AllowedHeaders": ["Content-Type", "Content-Length", "x-amz-acl", "x-amz-meta-*"],
         "ExposeHeaders": ["ETag", "x-amz-meta-*"],
@@ -236,20 +243,26 @@ aws s3api put-bucket-cors \
 ### Verify CORS Configuration
 
 ```bash
-# Check current CORS config
-aws s3api get-bucket-cors --bucket netsa-media-prod
+# Check current CORS config (the live "prod" bucket is currently the dev one)
+aws s3api get-bucket-cors --bucket netsa-media-dev-1 --region ap-southeast-2
 
-# Test CORS preflight (should return CORS headers)
-curl -I -X OPTIONS \
-  -H "Origin: https://netsa.app" \
+# Test the preflight from the APEX origin — expect `200` + `Access-Control-Allow-Origin: https://netsaa.com`.
+# Include Access-Control-Request-Headers: content-type — the app's PUT sets Content-Type (non-safelisted)
+# + an upload.onprogress listener, so it is a PREFLIGHTED request; without this header the test under-checks.
+curl -sI -X OPTIONS \
+  -H "Origin: https://netsaa.com" \
   -H "Access-Control-Request-Method: PUT" \
-  https://netsa-media-prod.s3.ap-south-1.amazonaws.com/test.jpg
+  -H "Access-Control-Request-Headers: content-type" \
+  https://netsa-media-dev-1.s3.ap-southeast-2.amazonaws.com/<any-existing-key>.jpg
 ```
+
+> No AWS creds? Read the config in Node with the media-service `.env` creds + `GetBucketCorsCommand` (the `corscheck.cjs` throwaway pattern used in the 2026-12-02 investigation).
 
 ### Common CORS Errors
 
 | Error | Cause | Fix |
 |-------|-------|-----|
+| **"Network error during upload"** (xhr `onerror`) / `403` on the `OPTIONS` preflight, on one device/domain only | The page's exact Origin isn't in `AllowedOrigins` — most often **apex vs `www`** (`netsaa.com` vs `www.netsaa.com`) | Add that exact Origin; always list **both** apex and `www` |
 | `No 'Access-Control-Allow-Origin' header` | Origin not in AllowedOrigins | Add your domain to the list |
 | `Method PUT is not allowed` | PUT not in AllowedMethods | Add PUT to AllowedMethods |
 | `Request header field X is not allowed` | Header not in AllowedHeaders | Add the header or use `*` |
