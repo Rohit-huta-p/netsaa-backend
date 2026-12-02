@@ -19,7 +19,7 @@ function isPagesPreviewOrigin(origin: string): boolean {
         return false;
     }
 }
-const CORS_ORIGINS = ['http://localhost:8081', 'https://netsaa.onrender.com', 'https://netsaa.com', 'https://www.netsaa.com'];
+const CORS_ORIGINS = ['http://localhost:8081', 'https://netsaa.onrender.com', 'https://netsaa.com', 'https://www.netsaa.com', 'https://netsa.app', 'https://www.netsa.app'];
 app.use(cors({
     origin: (origin, callback) => {
         if (!origin) return callback(null, true);
