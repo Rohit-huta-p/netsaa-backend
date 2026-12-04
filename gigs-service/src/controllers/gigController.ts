@@ -214,7 +214,23 @@ export const getOrganizerGigs = async (req: AuthRequest, res: Response, next: Ne
             return sendResponse(res, 401, null, 'Not authorized');
         }
 
-        const gigs = await Gig.find({ organizerId }).sort({ createdAt: -1 });
+        // Honor the hub's ?status= tab filter (was ignored, so every gig showed
+        // under Live AND Draft AND Closed at once). Map the 3 hub tabs onto the
+        // full status enum so paused/expired gigs aren't hidden from every tab:
+        // Live = published|paused, Closed = closed|expired, Draft = draft.
+        const statusParam = typeof req.query.status === 'string' ? req.query.status : undefined;
+        const STATUS_GROUPS: Record<string, string[]> = {
+            published: ['published', 'paused'],
+            closed: ['closed', 'expired'],
+            draft: ['draft'],
+        };
+        const gigQuery: any = { organizerId };
+        if (statusParam) {
+            gigQuery.status = STATUS_GROUPS[statusParam]
+                ? { $in: STATUS_GROUPS[statusParam] }
+                : statusParam;
+        }
+        const gigs = await Gig.find(gigQuery).sort({ createdAt: -1 });
 
         // Discussion signals for the "Your work" cards: one query for every comment on
         // this organizer's gigs, tallied per gig (mirrors the client's buildThreads so
@@ -420,9 +436,23 @@ export const getGigById = async (req: Request, res: Response, next: NextFunction
         console.log('[getGigById] optionalAuth user:', user ? { id: user.id, role: user.role } : 'NO USER (token missing or invalid)');
         console.log('[getGigById] Authorization header present:', !!req.headers.authorization);
         if (user) {
-            const hasApplied = await GigApplication.exists({ gigId: gig._id, artistId: user.id });
-            console.log('[getGigById] hasApplied query result:', hasApplied, 'for artistId:', user.id, 'gigId:', gig._id);
-            viewerContext = { hasApplied: !!hasApplied };
+            // Surface the artist's application OUTCOME (not just "applied") plus
+            // their saved state, so the detail can show shortlisted/hired and the
+            // bookmark starts correct (Gig-QA blockers #2 + #7). Previously only
+            // hasApplied was returned, so the detail could not show an outcome and
+            // the bookmark always started empty (then un-saved itself on first tap).
+            const application = await GigApplication.findOne({ gigId: gig._id, artistId: user.id })
+                .select('status')
+                .lean();
+            const savedExists = await SavedGig.exists({ gigId: gig._id, userId: user.id });
+            const appStatus = (application as any)?.status ?? null; // applied | shortlisted | rejected | hired
+            viewerContext = {
+                hasApplied: !!application,
+                applicationStatus: appStatus,
+                shortlisted: appStatus === 'shortlisted',
+                hired: appStatus === 'hired',
+                saved: !!savedExists,
+            };
         }
 
         // Construct response object
@@ -860,10 +890,24 @@ export const getUserApplications = async (req: AuthRequest, res: Response, next:
     try {
         const artistId = req.user.id;
 
-        const applications = await GigApplication.find({ artistId })
+        // Honor ?status= (was ignored, so the artist-home "Hired" tab —
+        // useUpcoming calls this with status=hired — showed EVERY application as
+        // "Confirmed"). Also honor ?limit=.
+        const statusParam = typeof req.query.status === 'string' ? req.query.status : undefined;
+        const appQuery: any = { artistId };
+        if (statusParam) appQuery.status = statusParam;
+
+        let query = GigApplication.find(appQuery)
             .sort({ appliedAt: -1 })
             .populate('gigId', 'title organizerSnapshot compensation location schedule status applicationDeadline');
         // Populating specific fields of Gig
+
+        const limitParam = Number(req.query.limit);
+        if (Number.isFinite(limitParam) && limitParam > 0) {
+            query = query.limit(limitParam);
+        }
+
+        const applications = await query;
 
         sendResponse(res, 200, applications);
     } catch (err: any) {
