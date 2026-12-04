@@ -3,6 +3,7 @@ import Connection from './connections.model';
 import Conversation from './conversations.model';
 import { notificationEvents, Notification, ConnectionSubtype } from '../notifications';
 import { ConnectionError } from './connections.errors';
+import User from '../models/User';
 
 class ConnectionsService {
     async sendRequest(requesterId: string, recipientId: string, message?: string) {
@@ -303,6 +304,47 @@ class ConnectionsService {
             .populate('recipientId', 'displayName email profileImageUrl role');
         console.log("Connections:", connections);
         return connections;
+    }
+
+    /** Count of a user's ACCEPTED connections (works for any userId, not just the caller). */
+    async getAcceptedCount(userId: string): Promise<number> {
+        return Connection.countDocuments({
+            status: 'accepted',
+            $or: [{ requesterId: userId }, { recipientId: userId }],
+        });
+    }
+
+    /**
+     * Mutual connections between the caller (meId) and another user: the people
+     * they are both accepted-connected to. Returns the full count + a small
+     * sample of those users (for avatars). Replaces the old search-service path.
+     */
+    async getMutualConnections(meId: string, userId: string, limit = 10): Promise<{ count: number; users: any[] }> {
+        if (!meId || !userId || meId === userId) return { count: 0, users: [] };
+
+        const partnersOf = async (selfId: string): Promise<Set<string>> => {
+            const conns = await Connection.find({
+                status: 'accepted',
+                $or: [{ requesterId: selfId }, { recipientId: selfId }],
+            }).select('requesterId recipientId').lean();
+            const set = new Set<string>();
+            for (const c of conns as any[]) {
+                const r = String(c.requesterId);
+                const p = String(c.recipientId);
+                set.add(r === selfId ? p : r);
+            }
+            return set;
+        };
+
+        const mine = await partnersOf(meId);
+        const theirs = await partnersOf(userId);
+        const mutualIds = [...theirs].filter((id) => mine.has(id) && id !== meId && id !== userId);
+        if (mutualIds.length === 0) return { count: 0, users: [] };
+
+        const users = await User.find({ _id: { $in: mutualIds.slice(0, limit) } })
+            .select('displayName profileImageUrl role')
+            .lean();
+        return { count: mutualIds.length, users };
     }
 
     async listPendingRequests(userId: string) {
