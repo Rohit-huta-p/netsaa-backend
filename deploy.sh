@@ -1,5 +1,5 @@
 #!/bin/bash
-# deploy.sh — build all 7 services and start/reload with PM2
+# deploy.sh — build the 6 active services and start/reload with PM2 (search disabled for MVP)
 # Run once on a fresh Utho VM:  bash deploy.sh --fresh
 # Redeploy after a git pull:    bash deploy.sh
 
@@ -8,7 +8,8 @@ set -e
 FRESH=${1:-""}
 
 # ── 1. Install Node deps for every service ──────────────────
-SERVICES=(users-service gigs-service events-service payment-service media-service search-service support-service)
+# search-service removed for MVP (disabled to free ~400 MB RAM). Source kept in ./search-service/; re-add it here to re-enable.
+SERVICES=(users-service gigs-service events-service payment-service media-service support-service)
 
 for svc in "${SERVICES[@]}"; do
   echo "→ Installing $svc"

@@ -1,4 +1,4 @@
-// PM2 ecosystem — all 7 services on one VM
+// PM2 ecosystem — 6 active services on one VM (search disabled for MVP; see below)
 // Deploy: pm2 start ecosystem.config.js
 // Reload:  pm2 reload all
 // Logs:    pm2 logs --lines 100
@@ -77,21 +77,23 @@ module.exports = {
       restart_delay: 2000,
       log_date_format: 'YYYY-MM-DD HH:mm:ss',
     },
-    {
-      name: 'search',
-      script: './search-service/dist/server.js',
-      cwd: __dirname,
-      instances: 1,
-      exec_mode: 'fork',
-      env: {
-        NODE_ENV: 'production',
-        PORT: 3000,
-      },
-      // PYMK + similarity workers run inside this process
-      max_memory_restart: '400M',
-      restart_delay: 3000,
-      log_date_format: 'YYYY-MM-DD HH:mm:ss',
-    },
+    // ── search-service DISABLED for MVP (frees ~400 MB RAM) ──────────────
+    // Reversible: uncomment this block to re-enable. Source kept in ./search-service/.
+    // {
+    //   name: 'search',
+    //   script: './search-service/dist/server.js',
+    //   cwd: __dirname,
+    //   instances: 1,
+    //   exec_mode: 'fork',
+    //   env: {
+    //     NODE_ENV: 'production',
+    //     PORT: 3000,
+    //   },
+    //   // PYMK + similarity workers run inside this process
+    //   max_memory_restart: '400M',
+    //   restart_delay: 3000,
+    //   log_date_format: 'YYYY-MM-DD HH:mm:ss',
+    // },
     {
       name: 'support',
       script: './support-service/dist/server.js',
