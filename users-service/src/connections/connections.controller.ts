@@ -242,6 +242,37 @@ class ConnectionsController {
             });
         }
     }
+    /** GET /connections/count/:userId — a user's accepted-connection count. */
+    async getConnectionCount(req: AuthRequest, res: Response) {
+        try {
+            const { userId } = req.params;
+            if (!userId?.match(/^[0-9a-fA-F]{24}$/)) {
+                return res.status(400).json({ success: false, message: 'Invalid user ID' });
+            }
+            const count = await ConnectionsService.getAcceptedCount(userId);
+            return res.status(200).json({ success: true, data: { count } });
+        } catch (error: any) {
+            return res.status(error?.status ?? 400).json({ success: false, message: error.message });
+        }
+    }
+
+    /** GET /connections/mutual/:userId — mutual connections between caller and :userId. */
+    async getMutualConnections(req: AuthRequest, res: Response) {
+        try {
+            if (!req.user) {
+                return res.status(401).json({ success: false, message: 'Not authorized' });
+            }
+            const { userId } = req.params;
+            if (!userId?.match(/^[0-9a-fA-F]{24}$/)) {
+                return res.status(400).json({ success: false, message: 'Invalid user ID' });
+            }
+            const limit = Math.min(parseInt(String(req.query.limit)) || 10, 50);
+            const result = await ConnectionsService.getMutualConnections(req.user._id.toString(), userId, limit);
+            return res.status(200).json({ success: true, data: result });
+        } catch (error: any) {
+            return res.status(error?.status ?? 400).json({ success: false, message: error.message });
+        }
+    }
 }
 
 export default new ConnectionsController();
