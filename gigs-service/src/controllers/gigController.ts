@@ -14,6 +14,8 @@ import { normalizeRole, visiblePosterRolesFor, canApply, posterRoleFor } from '.
 import { artistSnapshotExtras } from '../utils/artistSnapshot';
 import { tallyGigDiscussions } from '../utils/discussionTally';
 import { isApplicationDeadlinePassed } from '../utils/deadline';
+import { escapeRegex } from '../utils/escapeRegex';
+import { expandCityAliases } from '../utils/cityAliases';
 
 // Helper for standard response
 const sendResponse = (res: Response, status: number, data: any = null, message: string = 'OK', errors: any[] = []) => {
@@ -41,7 +43,7 @@ const followActorName = (snap: any): string | undefined => {
 // @access  Public
 export const getGigs = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const { artistType, city, status, featured, page = 1, pageSize = 20, q } = req.query;
+        const { artistType, city, status, featured, page = 1, pageSize = 20, q, remote, minPay, experience, sort } = req.query;
 
         const query: any = {};
 
@@ -62,26 +64,78 @@ export const getGigs = async (req: Request, res: Response, next: NextFunction) =
             query.posterRole = 'client';
         }
 
-        // Search query - search across multiple fields
-        if (q && typeof q === 'string') {
-            const searchRegex = { $regex: q.trim(), $options: 'i' };
-            query.$or = [
-                { title: searchRegex },
-                { description: searchRegex },
-                { tags: searchRegex },
-                { requiredSkills: searchRegex },
-                { 'organizerSnapshot.displayName': searchRegex },
-                { 'organizerSnapshot.organizationName': searchRegex },
-                { artistTypes: searchRegex }
+        // Free-text search — escaped $regex across the text fields, grouped under
+        // $and (not a top-level $or) so it composes with the wall and the pay
+        // filter instead of clobbering them. Mirrors events-service getEvents.
+        if (q && typeof q === 'string' && q.trim()) {
+            const rx = { $regex: escapeRegex(q.trim()), $options: 'i' };
+            query.$and = [
+                ...(query.$and ?? []),
+                {
+                    $or: [
+                        { title: rx },
+                        { description: rx },
+                        { tags: rx },
+                        { requiredSkills: rx },
+                        { 'organizerSnapshot.displayName': rx },
+                        { 'organizerSnapshot.organizationName': rx },
+                        { artistTypes: rx },
+                    ],
+                },
             ];
         }
 
+        // Craft (artistTypes) — the board sends lowercase slugs (CSV) while stored
+        // values are Title-Case, so match case-insensitively with anchored regexes.
+        // This is the fix for "tap Dancer → 0 results" (was an exact scalar match).
         if (artistType) {
-            query.artistTypes = artistType;
+            const craftPatterns = String(artistType)
+                .split(',')
+                .map((a) => a.trim())
+                .filter(Boolean)
+                .map((a) => new RegExp(`^${escapeRegex(a)}$`, 'i'));
+            if (craftPatterns.length) query.artistTypes = { $in: craftPatterns };
         }
+
+        // City — CSV slugs, alias-expanded (bangalore↔bengaluru …), anchored + CI so
+        // it matches whichever spelling the record stored. Mirrors getEvents.
         if (city) {
-            query['location.city'] = { $regex: city, $options: 'i' };
+            const cityPatterns = String(city)
+                .split(',')
+                .flatMap((c) => expandCityAliases(c))
+                .map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+            if (cityPatterns.length) query['location.city'] = { $in: cityPatterns };
         }
+
+        // Remote — the flag lives at location.isRemote (not a top-level remoteOnly).
+        if (remote === 'true') {
+            query['location.isRemote'] = true;
+        }
+
+        // Minimum pay — a gig qualifies if its fixed amount OR either end of a range
+        // clears the floor, so range/negotiable gigs aren't dropped. Under $and.
+        if (minPay !== undefined) {
+            const floor = Number(minPay);
+            if (Number.isFinite(floor) && floor > 0) {
+                query.$and = [
+                    ...(query.$and ?? []),
+                    {
+                        $or: [
+                            { 'compensation.amount': { $gte: floor } },
+                            { 'compensation.maxAmount': { $gte: floor } },
+                            { 'compensation.minAmount': { $gte: floor } },
+                        ],
+                    },
+                ];
+            }
+        }
+
+        // Experience band — stored lowercase on both sides, so a plain $in.
+        if (experience) {
+            const levels = String(experience).split(',').map((e) => e.trim()).filter(Boolean);
+            if (levels.length) query.experienceLevel = { $in: levels };
+        }
+
         if (status) {
             query.status = status;
         } else {
@@ -92,11 +146,20 @@ export const getGigs = async (req: Request, res: Response, next: NextFunction) =
             query.isFeatured = true;
         }
 
+        // Sort — mirror the board's options. 'relevance' has no text score on a
+        // plain find, so it falls back to newest. 'highestPay' sorts by the fixed
+        // amount (a plain find can't coalesce amount/min/max; range gigs without
+        // `amount` sink — a future aggregation could use $max of the three).
+        const sortSpec: any =
+            sort === 'highestPay'
+                ? { 'compensation.amount': -1, publishedAt: -1 }
+                : { publishedAt: -1, createdAt: -1 };
+
         const limit = Number(pageSize);
         const skip = (Number(page) - 1) * limit;
 
         const gigs = await Gig.find(query)
-            .sort({ publishedAt: -1, createdAt: -1 })
+            .sort(sortSpec)
             .skip(skip)
             .limit(limit);
 
