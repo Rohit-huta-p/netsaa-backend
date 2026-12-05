@@ -139,6 +139,12 @@ export const getEvents = async (req: Request, res: Response, next: NextFunction)
             { 'location.address': rx },
             { 'organizerSnapshot.name': rx },
             { 'organizerSnapshot.organizationName': rx },
+            // Featured people (the composer's "Featuring" step → people[]): lets a
+            // viewer find an event by the artist on it, e.g. "Sagar Bora". Mongo
+            // matches the regex against any array element. Matches all people to
+            // stay in parity with the detail page, which lists every person.
+            { 'people.displayName': rx },
+            { 'people.role': rx },
           ],
         },
       ];
