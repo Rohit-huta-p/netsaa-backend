@@ -31,8 +31,9 @@ import { notificationRedisConnection, NOTIFICATION_QUEUE_NAME } from './notifica
  * ══════════════════════════════════════════ */
 
 /** Transform one event into notification(s) and process each. Throwing bubbles to
- *  BullMQ, which retries the job per the queue's defaultJobOptions. */
-async function handleEvent(event: NotificationEvent): Promise<void> {
+ *  BullMQ, which retries the job per the queue's defaultJobOptions.
+ *  Exported for unit tests (the per-recipient fan-out key lives here). */
+export async function handleEvent(event: NotificationEvent): Promise<void> {
     const payloads = notificationFactory.createFromEvent(event);
 
     if (payloads.length === 0) {
@@ -40,8 +41,18 @@ async function handleEvent(event: NotificationEvent): Promise<void> {
         return;
     }
 
+    // Make the persistence key unique PER RECIPIENT. An event can fan out to many
+    // payloads (followee.posted chunks followers; gig.cancelled / event.cancelled
+    // notify every applicant/registrant), and the DB write upserts on the unique
+    // `idempotencyKey` index — so reusing the event's single key across N payloads
+    // would collapse all N onto ONE row (only the first recipient kept). Suffixing
+    // the recipient id keeps each recipient's notification distinct while staying
+    // idempotent on retry: the same job re-processed yields the same per-recipient
+    // keys, so the upsert still dedups. (This is a DB key, not a BullMQ job id, so
+    // colons are fine here.) Single-recipient events (connection/message) are
+    // unaffected in practice — one payload, one key.
     for (const payload of payloads) {
-        await processNotification(payload, event.idempotencyKey);
+        await processNotification(payload, `${event.idempotencyKey}:${String(payload.userId)}`);
     }
 }
 
