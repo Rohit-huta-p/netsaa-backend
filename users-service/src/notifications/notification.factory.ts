@@ -25,6 +25,7 @@ import {
     GigApplicationReceivedEvent,
     GigApplicationStatusChangedEvent,
     GigCancelledEvent,
+    GigCommentPostedEvent,
     EventRegistrationCompletedEvent,
     EventReservationExpiringEvent,
     EventCancelledEvent,
@@ -88,6 +89,8 @@ class NotificationFactory {
                 return this.createGigApplicationStatusChanged(event);
             case 'gig.cancelled':
                 return this.createGigCancelled(event);
+            case 'gig.comment.posted':
+                return this.createGigCommentPosted(event);
             case 'event.registration.completed':
                 return this.createEventRegistrationCompleted(event);
             case 'event.reservation.expiring':
@@ -309,6 +312,45 @@ class NotificationFactory {
                 sms: false,
             },
         }));
+    }
+
+    /**
+     * Someone posted on a gig's discussion. gigs-service resolves the single
+     * recipient (the owner for a new top-level question, the replied-to comment's
+     * author for a reply) and skips self-comments, so this is always exactly one
+     * notification addressed to someone other than the actor. `isReply` picks the
+     * subtype + copy; the actor's name leads the stored body, while the live card
+     * re-renders name + avatar from actorId (see the worker's socket populate).
+     */
+    private createGigCommentPosted(event: GigCommentPostedEvent): NotificationPayload[] {
+        const { gigId, commentId, recipientId, actorId, gigTitle, actorName, isReply } = event.payload;
+        const actor = actorName && actorName.trim() ? actorName.trim() : 'Someone';
+
+        return [{
+            userId: recipientId,
+            actorId,
+            type: NotificationType.GIG,
+            subtype: isReply ? GigSubtype.COMMENT_REPLY : GigSubtype.COMMENT_RECEIVED,
+            title: isReply ? 'New reply' : 'New question on your gig',
+            body: isReply
+                ? `${actor} replied to your comment on "${gigTitle}"`
+                : `${actor} asked a question on "${gigTitle}"`,
+            entityType: 'gig',
+            entityId: gigId,
+            data: {
+                route: 'gig-details',
+                params: {
+                    gigId: gigId.toString(),
+                    commentId: commentId.toString(),
+                },
+            },
+            channel: {
+                inApp: true,
+                push: true,
+                email: false,
+                sms: false,
+            },
+        }];
     }
 
     // ============================================================================

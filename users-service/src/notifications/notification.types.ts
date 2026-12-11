@@ -52,6 +52,8 @@ export const GigSubtype = {
     DEADLINE_APPROACHING: 'gig.deadline.approaching',     // Gig owner: Application deadline approaching
     GIG_CANCELLED: 'gig.cancelled',                       // Applicants: Gig was cancelled
     POSTED_BY_FOLLOWED: 'gig.posted.by_followed',         // Follower: someone you follow posted a gig
+    COMMENT_RECEIVED: 'gig.comment.received',             // Gig owner: new top-level question on your gig
+    COMMENT_REPLY: 'gig.comment.reply',                   // Commenter: someone replied to your comment
 } as const;
 
 // Event-related notifications
