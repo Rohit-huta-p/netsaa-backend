@@ -142,6 +142,30 @@ export interface GigCancelledEvent extends BaseNotificationEvent {
     };
 }
 
+/**
+ * Emitted when someone posts a comment on a gig's discussion (gigs-service →
+ * users-service, via the internal /enqueue HTTP hop). One event = one recipient:
+ *  - a new TOP-LEVEL comment (isReply=false) notifies the gig OWNER
+ *  - a REPLY (isReply=true) notifies the author of the comment being replied to
+ * The controller resolves the single recipient and skips self-comments, so this
+ * event never fans out and never notifies the actor.
+ *
+ * Triggers notification to: the gig owner (new question) OR the parent author (reply)
+ * Notification subtype: gig.comment.received | gig.comment.reply (chosen by isReply)
+ */
+export interface GigCommentPostedEvent extends BaseNotificationEvent {
+    eventName: 'gig.comment.posted';
+    payload: {
+        gigId: Types.ObjectId;            // Gig document ID (deep-link target)
+        commentId: Types.ObjectId;        // The comment just created
+        recipientId: Types.ObjectId;      // Who receives this notification
+        actorId: Types.ObjectId;          // Who wrote the comment (shown as actor)
+        gigTitle: string;                 // Gig title for notification text
+        actorName?: string;               // Commenter's display name, for the stored body (push/email fallback)
+        isReply: boolean;                 // true = reply to a comment; false = new top-level question
+    };
+}
+
 // ============================================================================
 // EVENT EVENTS
 // ============================================================================
@@ -381,6 +405,7 @@ export type NotificationEvent =
     | GigApplicationReceivedEvent
     | GigApplicationStatusChangedEvent
     | GigCancelledEvent
+    | GigCommentPostedEvent
     | EventRegistrationCompletedEvent
     | EventReservationExpiringEvent
     | EventCancelledEvent
@@ -420,6 +445,7 @@ export const NotificationEventNames = {
     GIG_APPLICATION_RECEIVED: 'gig.application.received' as const,
     GIG_APPLICATION_STATUS_CHANGED: 'gig.application.status.changed' as const,
     GIG_CANCELLED: 'gig.cancelled' as const,
+    GIG_COMMENT_POSTED: 'gig.comment.posted' as const,
     EVENT_REGISTRATION_COMPLETED: 'event.registration.completed' as const,
     EVENT_RESERVATION_EXPIRING: 'event.reservation.expiring' as const,
     EVENT_CANCELLED: 'event.cancelled' as const,
