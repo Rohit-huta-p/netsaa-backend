@@ -51,6 +51,7 @@ export const GigSubtype = {
     APPLICATION_REJECTED: 'gig.application.rejected',     // Applicant: Application rejected (optional)
     DEADLINE_APPROACHING: 'gig.deadline.approaching',     // Gig owner: Application deadline approaching
     GIG_CANCELLED: 'gig.cancelled',                       // Applicants: Gig was cancelled
+    GIG_UPDATED: 'gig.updated',                           // Applicants: a published gig's material details changed
     POSTED_BY_FOLLOWED: 'gig.posted.by_followed',         // Follower: someone you follow posted a gig
 } as const;
 

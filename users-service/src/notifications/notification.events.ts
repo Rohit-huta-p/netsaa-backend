@@ -126,8 +126,28 @@ export interface GigApplicationStatusChangedEvent extends BaseNotificationEvent 
 }
 
 /**
+ * Emitted when a PUBLISHED gig's material details (date/pay/location/deadline)
+ * are edited by its owner (gigs-service → users-service via the internal
+ * /enqueue HTTP hop). Fanned out one-notification-per-applicant by the factory,
+ * mirroring gig.cancelled.
+ *
+ * Triggers notification to: every current (non-rejected) applicant
+ * Notification type: gig.updated
+ */
+export interface GigUpdatedEvent extends BaseNotificationEvent {
+    eventName: 'gig.updated';
+    payload: {
+        gigId: Types.ObjectId;            // Gig document ID (deep-link target)
+        gigOwnerId: Types.ObjectId;       // Owner who edited the gig (shown as actor)
+        gigTitle: string;                 // Gig title for notification text
+        applicantIds: Types.ObjectId[];   // Current applicants (receive notifications)
+        changedFields?: string[];         // Human labels of what changed (e.g. ['date', 'pay'])
+    };
+}
+
+/**
  * Emitted when a gig is cancelled by the owner
- * 
+ *
  * Triggers notification to: all applicants
  * Notification type: gig.cancelled
  */
@@ -380,6 +400,7 @@ export type NotificationEvent =
     | MessageSentEvent
     | GigApplicationReceivedEvent
     | GigApplicationStatusChangedEvent
+    | GigUpdatedEvent
     | GigCancelledEvent
     | EventRegistrationCompletedEvent
     | EventReservationExpiringEvent
@@ -419,6 +440,7 @@ export const NotificationEventNames = {
     MESSAGE_SENT: 'message.sent' as const,
     GIG_APPLICATION_RECEIVED: 'gig.application.received' as const,
     GIG_APPLICATION_STATUS_CHANGED: 'gig.application.status.changed' as const,
+    GIG_UPDATED: 'gig.updated' as const,
     GIG_CANCELLED: 'gig.cancelled' as const,
     EVENT_REGISTRATION_COMPLETED: 'event.registration.completed' as const,
     EVENT_RESERVATION_EXPIRING: 'event.reservation.expiring' as const,
