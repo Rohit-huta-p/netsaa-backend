@@ -57,6 +57,26 @@ class NotificationEventEmitter {
         );
     }
 
+    /**
+     * A published gig's material details (date/pay/location/deadline) were
+     * edited → notify every current applicant. Mirrors emitGigCancelled: the
+     * key is `gig.updated:<gigId>:<ts>` — EXACTLY 3 colon-parts, so BullMQ never
+     * drops it as an invalid custom jobId (NOTIFICATIONS §9 Landmine 11 / PR #78).
+     */
+    emitGigUpdated(payload: {
+        gigId: string;
+        gigOwnerId: string;
+        gigTitle: string;
+        applicantIds: string[];
+        changedFields?: string[];
+    }): void {
+        this.emit(
+            'gig.updated',
+            payload as unknown as Record<string, unknown>,
+            this.key('gig.updated', payload.gigId)
+        );
+    }
+
     emitGigCancelled(payload: {
         gigId: string;
         gigOwnerId: string;

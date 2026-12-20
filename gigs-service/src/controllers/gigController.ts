@@ -16,6 +16,7 @@ import { tallyGigDiscussions } from '../utils/discussionTally';
 import { isApplicationDeadlinePassed } from '../utils/deadline';
 import { escapeRegex } from '../utils/escapeRegex';
 import { expandCityAliases } from '../utils/cityAliases';
+import { materialGigChanges } from '../utils/gigMaterialChanges';
 
 // Helper for standard response
 const sendResponse = (res: Response, status: number, data: any = null, message: string = 'OK', errors: any[] = []) => {
@@ -1004,6 +1005,34 @@ export const updateGig = async (req: AuthRequest, res: Response, next: NextFunct
                 title: updatedGig.title,
                 actorName: followActorName(updatedGig.organizerSnapshot),
             });
+        }
+
+        // Notify the artists who already applied when a PUBLISHED gig's material
+        // details (date/pay/location/deadline) change — mirrors the gig.cancelled
+        // applicant fan-out. Fire-and-forget: wrapped so a notify failure can
+        // never turn a successful update into a 500.
+        if (updatedGig && updatedGig.status === 'published') {
+            try {
+                const changedFields = materialGigChanges(gig.toObject(), updatedGig.toObject());
+                if (changedFields.length > 0) {
+                    const applications = await GigApplication.find({
+                        gigId,
+                        status: { $in: ['applied', 'shortlisted', 'hired'] }, // exclude 'rejected'
+                    }).select('artistId');
+                    const applicantIds = applications.map((app) => app.artistId.toString());
+                    if (applicantIds.length > 0) {
+                        notificationEvents.emitGigUpdated({
+                            gigId,
+                            gigOwnerId: String(organizerId),
+                            gigTitle: updatedGig.title,
+                            applicantIds,
+                            changedFields,
+                        });
+                    }
+                }
+            } catch (notifyErr: any) {
+                console.error('[updateGig] applicant notify failed (non-fatal):', notifyErr?.message || notifyErr);
+            }
         }
 
         sendResponse(res, 200, updatedGig, 'Gig updated successfully');

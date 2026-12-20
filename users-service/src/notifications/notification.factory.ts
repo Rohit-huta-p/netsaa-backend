@@ -24,6 +24,7 @@ import {
     MessageSentEvent,
     GigApplicationReceivedEvent,
     GigApplicationStatusChangedEvent,
+    GigUpdatedEvent,
     GigCancelledEvent,
     GigCommentPostedEvent,
     EventRegistrationCompletedEvent,
@@ -87,6 +88,8 @@ class NotificationFactory {
                 return this.createGigApplicationReceived(event);
             case 'gig.application.status.changed':
                 return this.createGigApplicationStatusChanged(event);
+            case 'gig.updated':
+                return this.createGigUpdated(event);
             case 'gig.cancelled':
                 return this.createGigCancelled(event);
             case 'gig.comment.posted':
@@ -285,6 +288,45 @@ class NotificationFactory {
                 sms: false,
             },
         }];
+    }
+
+    /**
+     * A published gig's material details were edited → notify every current
+     * (non-rejected) applicant. One payload per applicant, mirroring
+     * createGigCancelled. The owner is the actor; `changedFields` (human labels
+     * resolved by gigs-service) summarize what changed in the body, falling back
+     * to generic copy when absent.
+     */
+    private createGigUpdated(event: GigUpdatedEvent): NotificationPayload[] {
+        const { gigId, gigOwnerId, gigTitle, applicantIds, changedFields } = event.payload;
+        const summary = changedFields && changedFields.length > 0 ? ` (${changedFields.join(', ')})` : '';
+        const body = summary
+            ? `"${gigTitle}" was updated${summary}`
+            : `"${gigTitle}" was updated — review the details`;
+
+        // Create one notification per applicant
+        return applicantIds.map(applicantId => ({
+            userId: applicantId,
+            actorId: gigOwnerId,
+            type: NotificationType.GIG,
+            subtype: GigSubtype.GIG_UPDATED,
+            title: 'Gig Updated',
+            body,
+            entityType: 'gig' as const,
+            entityId: gigId,
+            data: {
+                route: 'gig-details',
+                params: {
+                    gigId: gigId.toString(),
+                },
+            },
+            channel: {
+                inApp: true,
+                push: true,
+                email: false, // an edit is less critical than a cancellation
+                sms: false,
+            },
+        }));
     }
 
     private createGigCancelled(event: GigCancelledEvent): NotificationPayload[] {
