@@ -70,6 +70,35 @@ class NotificationEventEmitter {
             this.key('gig.cancelled', payload.gigId)
         );
     }
+
+    /**
+     * A discussion comment was posted on a gig. The caller resolves the single
+     * recipient (gig owner for a new question, replied-to author for a reply) and
+     * skips self-comments, so this never fans out.
+     *
+     * The idempotency key is built by hand — NOT via this.key() (which appends a
+     * timestamp) — so a re-emit for the same (comment, recipient) dedups. Critically
+     * it must stay EXACTLY 3 colon-parts: BullMQ reuses the key verbatim as the
+     * custom jobId and silently drops a 4-part key before enqueue. The event name
+     * uses dots, and commentId + recipientId are ObjectId hex with no ':', so the
+     * key is always `name:commentId:recipientId` = 3 parts. (See NOTIFICATIONS
+     * §9 Landmine 11 / PR #78.)
+     */
+    emitGigCommentPosted(payload: {
+        gigId: string;
+        commentId: string;
+        recipientId: string;
+        actorId: string;
+        gigTitle: string;
+        actorName?: string;
+        isReply: boolean;
+    }): void {
+        this.emit(
+            'gig.comment.posted',
+            payload as unknown as Record<string, unknown>,
+            `gig.comment.posted:${payload.commentId}:${payload.recipientId}`
+        );
+    }
 }
 
 export const notificationEvents = new NotificationEventEmitter();

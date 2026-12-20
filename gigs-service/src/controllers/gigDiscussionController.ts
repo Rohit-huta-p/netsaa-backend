@@ -6,6 +6,7 @@ import Gig from '../models/Gig';
 import GigComment from '../models/GigComment';
 import User from '../models/User';
 import { normalizeRole, canApply } from '../utils/roleVisibility';
+import { notificationEvents } from '../notifications/event.emitter';
 
 // Setup Redis Emitter
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6379';
@@ -83,6 +84,10 @@ export const addGigComment = async (req: Request, res: Response) => {
         // replies to; we coerce it to the THREAD ROOT so a reply can never parent
         // another reply. The parent must be a comment on this same gig.
         let resolvedParentId: mongoose.Types.ObjectId | null = null;
+        // Author of the comment being replied to — the recipient of a reply
+        // notification (the thread root is used for STORAGE via resolvedParentId,
+        // but the bell goes to whoever's comment was actually replied to).
+        let parentAuthorId: mongoose.Types.ObjectId | null = null;
         if (parentId) {
             if (!mongoose.Types.ObjectId.isValid(parentId)) {
                 return res.status(400).json({ success: false, message: 'Invalid parent comment id' });
@@ -96,6 +101,7 @@ export const addGigComment = async (req: Request, res: Response) => {
                 return res.status(400).json({ success: false, message: 'Parent comment not found' });
             }
             resolvedParentId = (parent.parentId ?? parent._id) as mongoose.Types.ObjectId;
+            parentAuthorId = (parent.authorId ?? null) as mongoose.Types.ObjectId | null;
         }
 
         // Resolve author identity from the DB (authoritative + current), NOT the
@@ -127,6 +133,33 @@ export const addGigComment = async (req: Request, res: Response) => {
 
         // Emit Socket Event
         io.to(`discussion:gig:${gigId}`).emit('discussion:new', comment);
+
+        // Persistent in-app bell (cross-service → users-service; fire-and-forget).
+        // The live socket above only reaches clients watching this gig's discussion
+        // right now; the bell is what the recipient sees later. Exactly one recipient:
+        //   - top-level comment → the gig OWNER (a new question on their gig)
+        //   - reply             → the author of the comment being replied to
+        // Self-notifications are always skipped (your own comment/reply pings no one),
+        // so an owner's own top-level comment notifies nobody.
+        try {
+            const isReply = !!resolvedParentId;
+            const actorId = String(comment.authorId);
+            const recipientRaw = isReply ? parentAuthorId : gig.organizerId;
+            if (recipientRaw && String(recipientRaw) !== actorId) {
+                notificationEvents.emitGigCommentPosted({
+                    gigId: String(gigId),
+                    commentId: String(comment._id),
+                    recipientId: String(recipientRaw),
+                    actorId,
+                    gigTitle: gig.title,
+                    actorName: authorName,
+                    isReply,
+                });
+            }
+        } catch (err) {
+            // A notification failure must never break posting a comment.
+            console.error('[addGigComment] failed to emit comment notification:', err);
+        }
 
         res.status(201).json({ success: true, data: comment });
     } catch (error: any) {
