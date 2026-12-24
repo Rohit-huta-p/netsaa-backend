@@ -1,7 +1,8 @@
 import request from 'supertest';
 
-// Controller now uses User.aggregate([...]) returning a single $facet doc:
-//   [{ rows: [...mapped-shape...], count: [{ n }] }]
+// Controller uses User.aggregate([...]) returning a single $facet doc.
+// Legacy path:  [{ rows, count }]
+// Search path:  [{ rows, count, hits }]  (hits = surviving $search-sourced rows)
 const mockAggregate = jest.fn();
 jest.mock('../models/User', () => ({
     __esModule: true,
@@ -21,19 +22,46 @@ jest.mock('../config/db', () => jest.fn());
 
 process.env.JWT_SECRET = 'test-secret';
 import app from '../app';
+import Organizer from '../models/Organizer';
 
-// Build a $facet result. `rows` are already in the projected shape the
-// controller maps (they carry `kind`, `org`, `cached`, etc.).
-const facet = (rows: any[], total?: number) =>
-    Promise.resolve([{ rows, count: total != null ? [{ n: total }] : (rows.length ? [{ n: rows.length }] : []) }]);
+// Organizer pre-query is spied on the REAL model — NOT a jest.mock factory.
+// `import app` loads every controller; a `{ default: { find } }` factory would
+// strip Organizer's named exports (ORGANIZER_TYPE_CATEGORIES, …) and crash any
+// other importer at module load.
+const orgChain = (result: any[] = []) => {
+    const chain: any = {
+        select: jest.fn(() => chain),
+        limit: jest.fn(() => chain),
+        lean: jest.fn(() => Promise.resolve(result)),
+    };
+    return chain;
+};
+const orgFindSpy: any = jest.spyOn(Organizer, 'find' as any).mockImplementation(() => orgChain([]));
+
+// Build a $facet result. `rows` are in the projected shape the controller maps.
+// `hits` defaults to "healthy" (>0 when rows present) unless given explicitly;
+// pass 0 to simulate an index that returned nothing in-scope (→ regex fallback).
+const facet = (rows: any[], total?: number, hits?: number) =>
+    Promise.resolve([{
+        rows,
+        count: total != null ? [{ n: total }] : (rows.length ? [{ n: rows.length }] : []),
+        hits: hits != null ? (hits > 0 ? [{ n: hits }] : []) : (rows.length ? [{ n: rows.length }] : []),
+    }]);
 
 // Flatten the pipeline so we can search for a stage matching a predicate,
 // regardless of which index it lands at.
 const stages = () => (mockAggregate.mock.calls[0][0] as any[]);
+const firstPipe = () => (mockAggregate.mock.calls[0][0] as any[]);
+const secondPipe = () => (mockAggregate.mock.calls[1][0] as any[]);
 const findStage = (pred: (s: any) => boolean) => stages().find(pred);
 
 describe('GET /api/users/directory', () => {
-    beforeEach(() => { mockAggregate.mockReset(); mockAggregate.mockReturnValue(facet([])); mockViewerRole = 'client'; });
+    beforeEach(() => {
+        mockAggregate.mockReset(); mockAggregate.mockReturnValue(facet([]));
+        orgFindSpy.mockReset(); orgFindSpy.mockImplementation(() => orgChain([]));
+        mockViewerRole = 'client';
+        delete process.env.DIRECTORY_ATLAS_SEARCH;
+    });
 
     // 1. Default (no role) surfaces artist + creative_lead + agency kinds.
     it('default (no role) includes artist, creative_lead AND agency kinds', async () => {
@@ -280,16 +308,6 @@ describe('GET /api/users/directory', () => {
         ]));
     });
 
-    it('q free-text ORs over name/headline/artistType AND org.organizationName', async () => {
-        await request(app).get('/api/users/directory?q=acme');
-        const st = findStage((s) => s.$match && Array.isArray(s.$match.$or)
-            && s.$match.$or.some((c: any) => c.displayName));
-        const fields = st.$match.$or.map((c: any) => Object.keys(c)[0]);
-        expect(fields).toEqual(expect.arrayContaining([
-            'displayName', 'headline', 'artistType', 'org.organizationName',
-        ]));
-    });
-
     it('uses the organizers collection in $lookup', async () => {
         await request(app).get('/api/users/directory');
         const lookup = findStage((s) => s.$lookup);
@@ -365,5 +383,203 @@ describe('GET /api/users/directory', () => {
         for (const leaky of ['hasPhotos', 'galleryUrls', 'videoUrls', 'experienceLevel', 'gender', 'trustScore']) {
             expect(proj).not.toHaveProperty(leaky);
         }
+    });
+
+    // =====================================================================
+    // 8. Atlas $search path (q 2+ chars). Legacy path above is unchanged.
+    // =====================================================================
+
+    it('q (2+ chars) runs $search as stage 0 (should-only; no _id/blocked/role)', async () => {
+        await request(app).get('/api/users/directory?q=acme');
+        const pipe = firstPipe();
+        expect(pipe[0].$search).toBeDefined();
+        expect(pipe[0].$search.index).toBe('people_search_index');
+        expect(pipe[0].$search.compound.minimumShouldMatch).toBe(1);
+        const should = pipe[0].$search.compound.should;
+        expect(Array.isArray(should)).toBe(true);
+        // $search must not carry scope/privacy predicates — those are later $match stages.
+        const s = JSON.stringify(pipe[0].$search);
+        expect(s).not.toContain('blocked');
+        expect(s).not.toContain('_id');
+        expect(s).not.toContain('role');
+        // only the searchable fields are referenced.
+        const paths = should.map((c: any) => (c.autocomplete || c.text).path);
+        expect(paths).toEqual(expect.arrayContaining(['displayName', 'artistType', 'headline', 'skills', 'bio']));
+    });
+
+    it('fuzzy: 4+ char q carries maxEdits (never on bio); 2-3 char q has none', async () => {
+        await request(app).get('/api/users/directory?q=dncr'); // 4 chars → fuzzy
+        let should = firstPipe()[0].$search.compound.should;
+        expect(should[0].autocomplete.fuzzy).toEqual({ maxEdits: 1, prefixLength: 1 });
+        const bio = should.find((c: any) => c.text && c.text.path === 'bio');
+        expect(bio.text.fuzzy).toBeUndefined(); // bio never fuzzy
+
+        mockAggregate.mockReset(); mockAggregate.mockReturnValue(facet([]));
+        await request(app).get('/api/users/directory?q=da'); // 2 chars → no fuzzy
+        should = firstPipe()[0].$search.compound.should;
+        expect(JSON.stringify(should)).not.toContain('fuzzy');
+    });
+
+    it('self-exclusion is a $match AFTER $search (not inside it)', async () => {
+        await request(app).get('/api/users/directory?q=acme');
+        const pipe = firstPipe();
+        const searchIdx = pipe.findIndex((s: any) => s.$search);
+        const selfIdx = pipe.findIndex((s: any) => s.$match && s.$match._id && s.$match._id.$ne);
+        expect(searchIdx).toBe(0);
+        expect(selfIdx).toBeGreaterThan(searchIdx);
+        expect(String(pipe[selfIdx].$match._id.$ne)).toBe(SELF_ID);
+    });
+
+    it('creative_lead viewer excludes agency in the search path too', async () => {
+        mockViewerRole = 'creative_lead';
+        await request(app).get('/api/users/directory?q=acme');
+        const guard = firstPipe().find((s: any) => s.$match && s.$match.kind && Array.isArray(s.$match.kind.$in));
+        expect(guard.$match.kind.$in).toEqual(['artist', 'creative_lead']);
+    });
+
+    it('emits $unionWith only when the organizer pre-query returns ids', async () => {
+        // default spy → no ids → no union
+        await request(app).get('/api/users/directory?q=acme');
+        expect(firstPipe().some((s: any) => s.$unionWith)).toBe(false);
+
+        mockAggregate.mockReset(); mockAggregate.mockReturnValue(facet([]));
+        orgFindSpy.mockImplementation(() => orgChain([{ userId: 'o1' }, { userId: 'o2' }]));
+        await request(app).get('/api/users/directory?q=acme');
+        const union = firstPipe().find((s: any) => s.$unionWith);
+        expect(union).toBeDefined();
+        expect(union.$unionWith.coll).toBe('users');
+        const m = union.$unionWith.pipeline.find((s: any) => s.$match);
+        expect(m.$match._id.$in).toEqual(['o1', 'o2']);
+        // union rows are still subjected to the scope guard (baseMatch after union).
+        const unionIdx = firstPipe().findIndex((s: any) => s.$unionWith);
+        const baseIdx = firstPipe().findIndex((s: any) => s.$match && s.$match.blocked);
+        expect(baseIdx).toBeGreaterThan(unionIdx);
+    });
+
+    it('organizer pre-query failure is non-fatal (search still runs, no union)', async () => {
+        orgFindSpy.mockImplementation(() => ({ select: () => ({ limit: () => ({ lean: () => Promise.reject(new Error('boom')) }) }) }));
+        mockAggregate.mockReturnValue(facet([{ _id: 's1', displayName: 'S', role: 'artist', kind: 'artist' }], 1));
+        const res = await request(app).get('/api/users/directory?q=acme');
+        expect(res.status).toBe(200);
+        expect(firstPipe()[0].$search).toBeDefined();
+        expect(firstPipe().some((s: any) => s.$unionWith)).toBe(false);
+    });
+
+    it('healthy search issues exactly one aggregate call (no fallback)', async () => {
+        mockAggregate.mockReturnValue(facet([{ _id: 'h1', displayName: 'Hit', role: 'artist', kind: 'artist' }], 1));
+        const res = await request(app).get('/api/users/directory?q=dancer');
+        expect(res.status).toBe(200);
+        expect(mockAggregate).toHaveBeenCalledTimes(1);
+        expect(res.body.data.people[0].displayName).toBe('Hit');
+    });
+
+    it('empty hits → regex fallback (2nd aggregate = legacy) answers the request', async () => {
+        mockAggregate
+            .mockReturnValueOnce(facet([{ _id: 'ignored', displayName: 'OrgOnly', role: 'artist', kind: 'artist' }], 1, 0)) // search: rows but hits=0
+            .mockReturnValueOnce(facet([{ _id: 'r1', displayName: 'Regexed', role: 'artist', kind: 'artist' }], 1));
+        const res = await request(app).get('/api/users/directory?q=acme');
+        expect(res.status).toBe(200);
+        expect(mockAggregate).toHaveBeenCalledTimes(2);
+        expect(firstPipe()[0].$search).toBeDefined();                 // 1st = search
+        expect(secondPipe().some((s: any) => s.$search)).toBe(false); // 2nd = legacy, no $search
+        const qOr = secondPipe().find((s: any) => s.$match && Array.isArray(s.$match.$or)
+            && s.$match.$or.some((c: any) => c.displayName));
+        expect(qOr).toBeDefined();                                    // 2nd carries the regex $or
+        expect(res.body.data.people[0].displayName).toBe('Regexed');  // response is from the fallback
+    });
+
+    it('$search throwing falls back to the regex pipeline (200)', async () => {
+        mockAggregate
+            .mockImplementationOnce(() => Promise.reject(new Error('index not found')))
+            .mockImplementationOnce(() => facet([{ _id: 'r2', displayName: 'FB', role: 'artist', kind: 'artist' }], 1));
+        const res = await request(app).get('/api/users/directory?q=acme');
+        expect(res.status).toBe(200);
+        expect(mockAggregate).toHaveBeenCalledTimes(2);
+        expect(res.body.data.people[0].displayName).toBe('FB');
+    });
+
+    it('both $search and fallback throwing → 500', async () => {
+        mockAggregate.mockImplementation(() => Promise.reject(new Error('mongo down')));
+        const res = await request(app).get('/api/users/directory?q=acme');
+        expect(res.status).toBe(500);
+    });
+
+    it('1-char q uses the regex path (no $search, single call)', async () => {
+        await request(app).get('/api/users/directory?q=a');
+        expect(mockAggregate).toHaveBeenCalledTimes(1);
+        const pipe = firstPipe();
+        expect(pipe.some((s: any) => s.$search)).toBe(false);
+        const qOr = pipe.find((s: any) => s.$match && Array.isArray(s.$match.$or)
+            && s.$match.$or.some((c: any) => c.displayName));
+        expect(qOr).toBeDefined();
+    });
+
+    it('non-string q (operator object) is treated as browse — no $search, no regex q', async () => {
+        await request(app).get('/api/users/directory?q[$ne]=x'); // parsed to { q: { $ne: 'x' } }
+        expect(mockAggregate).toHaveBeenCalledTimes(1);
+        const pipe = firstPipe();
+        expect(pipe.some((s: any) => s.$search)).toBe(false);
+        const qOr = pipe.find((s: any) => s.$match && Array.isArray(s.$match.$or)
+            && s.$match.$or.some((c: any) => c.displayName));
+        expect(qOr).toBeUndefined();
+    });
+
+    it('empty / whitespace q is browse (no $search)', async () => {
+        await request(app).get('/api/users/directory?q=%20%20');
+        expect(firstPipe().some((s: any) => s.$search)).toBe(false);
+    });
+
+    it('DIRECTORY_ATLAS_SEARCH=false forces the regex path for 2+ char q', async () => {
+        process.env.DIRECTORY_ATLAS_SEARCH = 'false';
+        await request(app).get('/api/users/directory?q=dancer');
+        expect(mockAggregate).toHaveBeenCalledTimes(1);
+        expect(firstPipe().some((s: any) => s.$search)).toBe(false);
+        const qOr = firstPipe().find((s: any) => s.$match && Array.isArray(s.$match.$or)
+            && s.$match.$or.some((c: any) => c.displayName));
+        expect(qOr).toBeDefined();
+    });
+
+    it('gender: a string builds an exact $match; an operator object is ignored (no injection)', async () => {
+        await request(app).get('/api/users/directory?gender=female'); // legacy path
+        expect(findStage((s) => s.$match && s.$match.gender === 'female')).toBeDefined();
+
+        mockAggregate.mockReset(); mockAggregate.mockReturnValue(facet([]));
+        await request(app).get('/api/users/directory?gender[$ne]=male');
+        const injected = stages().find((s: any) => s.$match && s.$match.gender);
+        expect(injected).toBeUndefined();
+    });
+
+    it('search path keeps user filters in the $facet branches; hits stays pre-filter', async () => {
+        mockAggregate.mockReturnValue(facet([], 0, 1)); // hits>0 so no fallback
+        await request(app).get('/api/users/directory?q=dancer&artType=Dancer&trust=verified');
+        const fc = firstPipe().find((s: any) => s.$facet).$facet;
+        expect(fc.rows.some((s: any) => s.$match && s.$match.artistType === 'Dancer')).toBe(true);
+        expect(fc.rows.some((s: any) => s.$match && s.$match.trustTier === 'verified')).toBe(true);
+        expect(fc.count.some((s: any) => s.$match && s.$match.artistType === 'Dancer')).toBe(true);
+        // hits branch has no user filters (measures index health pre-filter).
+        expect(fc.hits.some((s: any) => s.$match && s.$match.artistType)).toBe(false);
+        // and the top-level pipeline carries no user-filter $match either.
+        const topArt = firstPipe().filter((s: any) => s.$match && s.$match.artistType);
+        expect(topArt).toHaveLength(0);
+    });
+
+    it('search path never leaks _score/_hit/_org (mapped card + $project)', async () => {
+        mockAggregate.mockReturnValue(facet([
+            { _id: 'x1', displayName: 'X', role: 'artist', kind: 'artist', artistType: ['Dancer'], _score: 5, _hit: 1, _org: 0 },
+        ], 1));
+        const res = await request(app).get('/api/users/directory?q=dancer');
+        const card = res.body.data.people[0];
+        for (const leaky of ['_score', '_hit', '_org']) expect(card).not.toHaveProperty(leaky);
+        const proj = firstPipe().find((s: any) => s.$facet).$facet.rows.find((s: any) => s.$project).$project;
+        for (const leaky of ['_score', '_hit', '_org']) expect(proj).not.toHaveProperty(leaky);
+    });
+
+    it('default search sort ranks org matches then relevance (with q)', async () => {
+        mockAggregate.mockReturnValue(facet([{ _id: 's1', displayName: 'S', role: 'artist', kind: 'artist' }], 1));
+        await request(app).get('/api/users/directory?q=dancer');
+        const sort = firstPipe().find((s: any) => s.$facet).$facet.rows.find((s: any) => s.$sort).$sort;
+        expect(sort._org).toBe(-1);
+        expect(sort._score).toBe(-1);
+        expect(sort._id).toBe(1); // stable tiebreak
     });
 });
