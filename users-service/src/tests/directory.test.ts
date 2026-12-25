@@ -255,6 +255,31 @@ describe('GET /api/users/directory', () => {
         expect(res.body.data.people[0].displayName).toBe('NETSA member');
     });
 
+    // Creative leads are company/org profiles — surface the org name on the card
+    // (personal displayName stays line 1; org name is secondary context).
+    it('creative_lead row surfaces organizationName from the org doc', async () => {
+        mockAggregate.mockReturnValue(facet([
+            {
+                _id: 'c1', displayName: 'Aditi', role: 'creative_lead', kind: 'creative_lead',
+                headline: 'Choreographer', cached: { primaryCity: 'Pune' },
+                org: { organizationName: 'Adaa Dance Studio' },
+            },
+        ], 1));
+        const res = await request(app).get('/api/users/directory');
+        const card = res.body.data.people[0];
+        expect(card.kind).toBe('creative_lead');
+        expect(card.displayName).toBe('Aditi');          // personal name stays primary
+        expect(card.organizationName).toBe('Adaa Dance Studio');
+    });
+
+    it('artist row has no organizationName (no org doc)', async () => {
+        mockAggregate.mockReturnValue(facet([
+            { _id: 'a1', displayName: 'Ravi', role: 'artist', kind: 'artist', artistType: ['Dancer'] },
+        ], 1));
+        const res = await request(app).get('/api/users/directory');
+        expect(res.body.data.people[0].organizationName).toBeUndefined();
+    });
+
     // 6. Filter facets still build correctly (inspect pipeline stages).
     it('city (single) builds an OR over location / cached.primaryCity', async () => {
         await request(app).get('/api/users/directory?city=Pune');
