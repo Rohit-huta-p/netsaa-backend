@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ORGANIZER_TYPE_CATEGORIES } from '../models/Organizer';
+import { CLIENT_ROLE_ENABLED } from '../config/clientRole';
 
 /* ---------- Sub-schemas ---------- */
 
@@ -61,7 +62,12 @@ export const registerSchema = z
                 .default('artist')
                 .transform((r): 'artist' | 'client' | 'creative_lead' =>
                     r === 'organizer' ? 'creative_lead' : r
-                ),
+                )
+                // Client role is hidden/deferred — reject it at the register door
+                // (see src/config/clientRole.ts). Flip CLIENT_ROLE_ENABLED to allow.
+                .refine((r) => CLIENT_ROLE_ENABLED || r !== 'client', {
+                    message: 'The Client role is not available',
+                }),
             marketingConsent: z.boolean().optional().default(false),
         }),
         organizerProfile: organizerProfileSchema.optional(),

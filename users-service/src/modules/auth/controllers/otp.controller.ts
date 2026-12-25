@@ -9,6 +9,7 @@ import { sendSms } from '../../../services/sms.service';
 import OtpSession from '../models/otpSession.model';
 import User from '../../../models/User';
 import jwt from 'jsonwebtoken';
+import { CLIENT_ROLE_ENABLED } from '../../../config/clientRole';
 
 
 /**
@@ -243,6 +244,18 @@ export const verifyOtp = async (req: Request, res: Response) => {
                     meta: { status: 404, message: 'Account not found' },
                     data: { userExists: false, phoneNumber: phone },
                     errors: [],
+                });
+            }
+
+            // Client role is hidden/deferred — do not mint a new client account.
+            // (The frontend client-signup screen is also disabled; see
+            // src/config/clientRole.ts.) Existing-user LOGIN is unaffected: this
+            // branch only runs for a brand-new phone sending a registration payload.
+            if (!CLIENT_ROLE_ENABLED) {
+                return res.status(403).json({
+                    meta: { status: 403, message: 'Signup is not available right now' },
+                    data: null,
+                    errors: [{ field: 'registration.role', message: 'The Client role is not available' }],
                 });
             }
 

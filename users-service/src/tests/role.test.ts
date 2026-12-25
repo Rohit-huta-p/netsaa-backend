@@ -31,6 +31,15 @@ describe('POST /api/users/me/role', () => {
         expect(res.status).toBe(400);
     });
 
+    // Client role is hidden/deferred (src/config/clientRole.ts, CLIENT_ROLE_ENABLED=false):
+    // nobody may switch INTO it. Switching OUT to artist/CL is unaffected (see success test below).
+    it('refuses switching INTO the hidden client role', async () => {
+        const res = await request(app).post('/api/users/me/role').send({ role: 'client' });
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('The Client role is not available');
+        expect(mockFindByIdAndUpdate).not.toHaveBeenCalled();
+    });
+
     it('switches role, stamps roleChangedAt, returns fresh token + user', async () => {
         mockFindByIdAndUpdate.mockResolvedValue({
             _id: 'u1',

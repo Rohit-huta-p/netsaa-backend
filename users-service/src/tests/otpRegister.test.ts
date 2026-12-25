@@ -73,35 +73,20 @@ describe('POST /api/auth/verify-otp — client registration path', () => {
         expect(mockUserCreate).not.toHaveBeenCalled();
     });
 
-    it('creates a client account when registration payload is present', async () => {
+    // Client role is hidden/deferred (src/config/clientRole.ts, CLIENT_ROLE_ENABLED=false):
+    // a fresh phone sending a client registration payload must NOT mint an account.
+    it('refuses to create a client account while the Client role is hidden (403, no account)', async () => {
         mockSessionFindOne.mockReturnValue(chain(validSession()));
         mockUserFindOne.mockResolvedValue(null);
-        mockUserCreate.mockResolvedValue({
-            id: 'u9', _id: 'u9', role: 'client', displayName: 'Anjali Sharma',
-            phoneNumber: '+919876543210', cached: {}, kycStatus: 'unverified',
-            toObject() { return { _id: 'u9', role: 'client', displayName: 'Anjali Sharma' }; },
-        });
         const res = await request(app).post('/api/auth/verify-otp').send({
             phone: '+919876543210',
             otp: '123456',
             registration: { displayName: 'Anjali Sharma', role: 'client', ageConfirmed: true },
         });
-        expect(res.status).toBe(200);
-        expect(mockUserCreate).toHaveBeenCalledWith(
-            expect.objectContaining({
-                displayName: 'Anjali Sharma',
-                phoneNumber: '+919876543210',
-                role: 'client',
-                authProvider: 'phone',
-                roleChangedAt: expect.any(Date),
-                phoneVerifiedAt: expect.any(Date),
-                ageConfirmedAt: expect.any(Date),
-            }),
-        );
-        const decoded: any = jwt.verify(res.body.data.token, 'test-secret');
-        expect(decoded.user.role).toBe('client');
-        expect(res.body.data.created).toBe(true);
-        expect(res.body.data.user.role).toBe('client');
+        expect(res.status).toBe(403);
+        expect(res.body.meta.message).toBe('Signup is not available right now');
+        expect(mockUserCreate).not.toHaveBeenCalled();
+        expect(res.body.data).toBeNull();
     });
 
     it('rejects registration without ageConfirmed', async () => {
