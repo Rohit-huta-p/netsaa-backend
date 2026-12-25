@@ -351,6 +351,10 @@ function mapPeople(docs: any[]): any[] {
             headline: u.headline,
             city: u.cached?.primaryCity || u.location,
             trustTier: u.trustTier,
+            // Company name for creative leads (a CL IS a company/org profile).
+            // Projected from the Organizer doc; undefined for artists (no org),
+            // so it serialises away for them.
+            organizationName: u.org?.organizationName,
         };
     });
 }
