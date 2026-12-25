@@ -50,6 +50,20 @@ export const checkPhone = async (req: Request, res: Response) => {
   }
 };
 
+// Reply for a phone number that already belongs to another account. Shared by the
+// pre-check and the unique-index fallback in registerWithEmail, so the copy and the
+// `code` the app switches on can't drift apart.
+const PHONE_TAKEN_REPLY = {
+  msg: 'That phone number is already registered',
+  code: 'PHONE_TAKEN',
+} as const;
+
+// The unique index on User.phoneNumber fired — another sign-up took the number
+// between our pre-check and the insert.
+const isDuplicatePhoneError = (err: any): boolean =>
+  err?.code === 11000 &&
+  (err.keyPattern?.phoneNumber !== undefined || err.keyValue?.phoneNumber !== undefined);
+
 export const registerWithEmail = async (req: Request, res: Response) => {
   /* -------- Validate incoming payload -------- */
   const parsed = registerSchema.safeParse(req.body);
@@ -65,6 +79,16 @@ export const registerWithEmail = async (req: Request, res: Response) => {
   const existing = await User.findOne({ email: userInput.email });
   if (existing) {
     return res.status(400).json({ msg: 'User already exists' });
+  }
+
+  /* -------- Check for duplicate phone (optional, but the index is unique) --------
+     Without this the clash only shows up as the unique-index error inside the
+     transaction below, which the user would see as the generic 500. */
+  if (userInput.phoneNumber) {
+    const phoneTaken = await User.exists({ phoneNumber: userInput.phoneNumber });
+    if (phoneTaken) {
+      return res.status(409).json(PHONE_TAKEN_REPLY);
+    }
   }
 
   /* -------- Hash password -------- */
@@ -186,6 +210,9 @@ export const registerWithEmail = async (req: Request, res: Response) => {
       }
     );
   } catch (err: any) {
+    if (isDuplicatePhoneError(err)) {
+      return res.status(409).json(PHONE_TAKEN_REPLY);
+    }
     console.error('Registration transaction failed:', err.message);
     res.status(500).json({ msg: 'Registration failed. Please try again.' });
   } finally {
