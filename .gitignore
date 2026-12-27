@@ -123,4 +123,7 @@ yarn-error.*
 .cursorignore
 .agent
 
+# Old values saved by users-service/scripts/normalize-artist-type.js (account ids)
+artist-type-undo-*.json
+
 

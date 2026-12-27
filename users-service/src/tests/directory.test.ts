@@ -300,15 +300,33 @@ describe('GET /api/users/directory', () => {
         expect(fields.filter((f: string) => f === 'cached.primaryCity')).toHaveLength(2);
     });
 
-    it('artType (single) builds an artistType match', async () => {
-        await request(app).get('/api/users/directory?artType=Dancer');
-        expect(findStage((s) => s.$match && s.$match.artistType === 'Dancer')).toBeDefined();
+    // Which stored values would the craft filter keep? Mongo tries each RegExp in
+    // $in against every element of artistType, so testing the patterns is enough.
+    const kept = async (artType: string, stored: string[]) => {
+        mockAggregate.mockClear();
+        await request(app).get('/api/users/directory').query({ artType });
+        const patterns: RegExp[] = findStage((s) => s.$match?.artistType).$match.artistType.$in;
+        return stored.filter((v) => patterns.some((p) => p.test(v)));
+    };
+
+    it('artType matches the stored craft in any case (sign-up saved `dancer`)', async () => {
+        expect(await kept('Dancer', ['dancer', 'Dancer', 'Belly Dancer', 'Dancers'])).toEqual(['dancer', 'Dancer']);
+        expect(await kept('DJ', ['dj', 'DJ'])).toEqual(['dj', 'DJ']);
     });
 
-    it('artType (CSV) builds an artistType $in', async () => {
-        await request(app).get('/api/users/directory?artType=Dancer,Singer');
-        const st = findStage((s) => s.$match && s.$match.artistType && s.$match.artistType.$in);
-        expect(st.$match.artistType.$in).toEqual(['Dancer', 'Singer']);
+    it('artType matches the other spelling of a chip', async () => {
+        expect(await kept('Folk Artist', ['folk', 'Folk Artist', 'Folk Singer'])).toEqual(['folk', 'Folk Artist']);
+        expect(await kept('Anchor', ['anchor', 'Anchor / MC', 'Anchorman'])).toEqual(['anchor', 'Anchor / MC']);
+        expect(await kept('Visual Artist', ['visual', 'Visual Artist'])).toEqual(['visual', 'Visual Artist']);
+    });
+
+    it('artType (CSV) keeps any of the chosen crafts', async () => {
+        expect(await kept('Dancer,Singer', ['dancer', 'singer', 'Actor'])).toEqual(['dancer', 'singer']);
+    });
+
+    it('artType treats regex characters as plain text', async () => {
+        expect(await kept('C++ (live)', ['c++ (live)', 'C'])).toEqual(['c++ (live)']);
+        expect(await kept('.*', ['dancer'])).toEqual([]);
     });
 
     it('trust=verified builds trustTier === verified', async () => {
@@ -578,9 +596,10 @@ describe('GET /api/users/directory', () => {
         mockAggregate.mockReturnValue(facet([], 0, 1)); // hits>0 so no fallback
         await request(app).get('/api/users/directory?q=dancer&artType=Dancer&trust=verified');
         const fc = firstPipe().find((s: any) => s.$facet).$facet;
-        expect(fc.rows.some((s: any) => s.$match && s.$match.artistType === 'Dancer')).toBe(true);
+        const craft = (s: any) => !!s.$match?.artistType?.$in.some((p: RegExp) => p.test('dancer'));
+        expect(fc.rows.some(craft)).toBe(true);
         expect(fc.rows.some((s: any) => s.$match && s.$match.trustTier === 'verified')).toBe(true);
-        expect(fc.count.some((s: any) => s.$match && s.$match.artistType === 'Dancer')).toBe(true);
+        expect(fc.count.some(craft)).toBe(true);
         // hits branch has no user filters (measures index health pre-filter).
         expect(fc.hits.some((s: any) => s.$match && s.$match.artistType)).toBe(false);
         // and the top-level pipeline carries no user-filter $match either.
