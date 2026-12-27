@@ -6,6 +6,7 @@ import {
     checkRateLimit
 } from '../services/otp.service';
 import { sendSms } from '../../../services/sms.service';
+import { isText, isCode } from '../../../utils/input';
 import OtpSession from '../models/otpSession.model';
 import User from '../../../models/User';
 import jwt from 'jsonwebtoken';
@@ -25,7 +26,7 @@ export const sendOtp = async (req: Request, res: Response) => {
         const { phone } = req.body;
 
         // 1. Basic validation
-        if (!phone) {
+        if (!isText(phone)) {
             return res.status(400).json({
                 meta: { status: 400, message: 'Phone number is required' },
                 data: null,
@@ -125,7 +126,7 @@ export const verifyOtp = async (req: Request, res: Response) => {
     try {
         const { phone, otp } = req.body;
 
-        if (!phone || !otp) {
+        if (!isText(phone) || !isCode(otp)) {
             return res.status(400).json({
                 meta: { status: 400, message: 'Phone number and OTP are required' },
                 data: null,
