@@ -24,6 +24,10 @@ const atlasSearchDisabled = () => process.env.DIRECTORY_ATLAS_SEARCH === 'false'
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// Craft chips whose stored value can be another word, not just another case:
+// sign-up saved ids (`folk`), the profile editor saves labels (`Anchor / MC`).
+const CRAFT_SPELLINGS = [['anchor', 'anchor / mc'], ['folk artist', 'folk'], ['visual artist', 'visual']];
+
 interface DirOpts {
     selfId?: unknown;
     viewerRole?: string;
@@ -112,11 +116,16 @@ export function buildFilterStages(opts: DirOpts): any[] {
     const { artType, experienceLevel, gender, trust, city, hasMedia } = opts;
     const stages: any[] = [];
 
-    // Craft — multi (CSV → $in). Naturally excludes agencies (no artistType).
+    // Craft — multi (CSV → $in), case-insensitive: sign-up stored `dancer`, the
+    // chip sends `Dancer`. Naturally excludes agencies (no artistType).
     if (artType) {
-        const crafts = String(artType).split(',').map((s) => s.trim()).filter(Boolean);
-        if (crafts.length === 1) stages.push({ $match: { artistType: crafts[0] } });
-        else if (crafts.length > 1) stages.push({ $match: { artistType: { $in: crafts } } });
+        const patterns = String(artType)
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .flatMap((c) => CRAFT_SPELLINGS.find((g) => g.includes(c.toLowerCase())) ?? [c])
+            .map((c) => new RegExp(`^${escapeRegex(c)}$`, 'i'));
+        if (patterns.length) stages.push({ $match: { artistType: { $in: patterns } } });
     }
 
     // Experience — multi (CSV → $in).
