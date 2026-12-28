@@ -1,6 +1,7 @@
 import express from 'express';
 import { getUserById } from '../controllers/users.controller';
 import { protect } from '../middleware/auth';
+import { optionalAuth } from '../middleware/optionalAuth';
 import { getDirectory } from '../controllers/directory.controller';
 import { saveTalent, unsaveTalent, getSavedTalent, getSavedIds } from '../controllers/savedTalent.controller';
 import { recordProfileView, getMyProfileViews } from '../controllers/profileView.controller';
@@ -21,7 +22,7 @@ router.delete('/saved/:talentId', protect, unsaveTalent);
 router.get('/me/profile-views', protect, getMyProfileViews);
 router.post('/:id/view', protect, recordProfileView);
 
-// GET /api/users/:id
-router.get('/:id', getUserById);
+// GET /api/users/:id — open to guests; a token only tells us if it's your own.
+router.get('/:id', optionalAuth, getUserById);
 
 export default router;
