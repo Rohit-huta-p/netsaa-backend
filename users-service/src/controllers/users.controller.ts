@@ -1,9 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
 import User from '../models/User';
 import Organizer from '../models/Organizer';
 import Artist from '../models/Artist';
+import { OptionalAuthRequest } from '../middleware/optionalAuth';
+import { toPublicProfile } from '../services/publicProfile.service';
 
-export const getUserById = async (req: Request, res: Response) => {
+export const getUserById = async (req: OptionalAuthRequest, res: Response) => {
     try {
         const { id } = req.params;
 
@@ -25,10 +27,11 @@ export const getUserById = async (req: Request, res: Response) => {
         }
 
         // Tiered, privacy-safe public profile for clients (Part D, 2026-06).
-        // This is a PUBLIC endpoint (no `protect`, no owner concept) — the owner
-        // reads their own editable data via /me + /organizers/me. We must NEVER
-        // surface email / phoneNumber / billingDetails / otp* here. Lean tier for
-        // individual/company/venue; agency adds showcase fields only.
+        // This is a PUBLIC endpoint (no `protect`), and clients get this view
+        // whoever asks — the owner reads their own editable data via /me +
+        // /organizers/me. We must NEVER surface email / phoneNumber /
+        // billingDetails / otp* here. Lean tier for individual/company/venue;
+        // agency adds showcase fields only.
         if (user.role === 'client') {
             const org = userObj.organizerDetails as any | undefined;
             const clientDto: Record<string, any> = {
@@ -59,7 +62,10 @@ export const getUserById = async (req: Request, res: Response) => {
             if (artistDetails) userObj.artistDetails = artistDetails;
         }
 
-        res.json(userObj);
+        // The app's own-profile screens read this route too, so the owner gets
+        // the full record. Everyone else gets the public view.
+        const isOwner = !!req.viewerId && req.viewerId === String(userObj._id);
+        res.json(isOwner ? userObj : toPublicProfile(userObj));
     } catch (err: any) {
         console.error(err.message);
         if (err.kind === 'ObjectId') {
