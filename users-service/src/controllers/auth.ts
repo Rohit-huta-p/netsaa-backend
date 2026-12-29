@@ -229,7 +229,8 @@ export const loginWithEmail = async (req: Request, res: Response) => {
       return res.status(400).json({ msg: 'Invalid credentials' });
     }
 
-    console.log("AUTH CONTROLLER: Found user", user)
+    // Marker only — never log the user document (it carries passwordHash).
+    console.log("AUTH CONTROLLER: Found user")
     if (!user.passwordHash) {
       return res.status(400).json({ msg: 'Invalid credentials' });
     }
@@ -308,7 +309,8 @@ export const getMe = async (req: AuthRequest, res: Response) => {
       const artistDetails = await Artist.findOne({ userId: user._id });
       if (artistDetails) userObj.artistDetails = artistDetails;
     }
-    console.log("AUTH CONTROLLER: getMe userObj:", userObj);
+    // Marker only — never log the user object (email, phone, billing details...).
+    console.log("AUTH CONTROLLER: getMe");
     res.json(userObj);
   } catch (err: any) {
     console.error(err.message);
@@ -322,7 +324,8 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
       return res.status(401).json({ msg: 'Not authorized' });
     }
 
-    console.log("AUTH CONTROLLER: updateMe body:", req.body);
+    // Marker only — the body carries profile PII (DOB, physical attributes...).
+    console.log("AUTH CONTROLLER: updateMe");
 
     const {
       displayName,
@@ -383,8 +386,6 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
     if (skinTone !== undefined) updateFields.skinTone = skinTone;
     if (headline !== undefined) updateFields.headline = headline;
     if (dateOfBirth !== undefined) updateFields.dateOfBirth = dateOfBirth;
-
-    console.log("AUTH CONTROLLER: updating fields:", updateFields);
 
     // Snapshot the pre-update media so we can delete anything this save removes or
     // replaces (only when the PATCH actually touches a media field).
