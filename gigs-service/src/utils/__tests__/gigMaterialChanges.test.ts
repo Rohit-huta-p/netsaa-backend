@@ -35,6 +35,14 @@ describe('materialGigChanges', () => {
         expect(materialGigChanges(baseGig(), after)).toEqual([]);
     });
 
+    it('a changed nudity level is material, but a gig that never had one reads as None', () => {
+        const withLevel = (nudityLevel?: string) => ({ ...baseGig(), modelDetails: nudityLevel ? { nudityLevel, shootType: 'Art' } : {} });
+        expect(materialGigChanges(withLevel('None'), withLevel('Nude'))).toEqual(['nudity level']);
+        expect(materialGigChanges(withLevel('Nude'), withLevel('Partial'))).toEqual(['nudity level']);
+        expect(materialGigChanges(baseGig(), withLevel('None'))).toEqual([]);
+        expect(materialGigChanges(baseGig(), withLevel())).toEqual([]);
+    });
+
     it('title/description-only edit → NOT material (empty)', () => {
         const after = { ...baseGig(), title: 'Lead dancer (urgent)', description: 'edited copy' };
         expect(materialGigChanges(baseGig(), after)).toEqual([]);
