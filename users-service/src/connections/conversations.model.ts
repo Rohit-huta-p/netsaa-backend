@@ -7,6 +7,9 @@ export interface IConversation extends Document {
   // Anchored to a requirement + chosen proposal (client onboarding Part A),
   // or to an accepted invite (Part B context-free accept).
   context?: { requirementId?: mongoose.Types.ObjectId; proposalId?: mongoose.Types.ObjectId; label?: string; inviteId?: mongoose.Types.ObjectId };
+  // Set when a gig's poster opens a chat with someone who applied to it. Lets the two
+  // write without being connected, so only the server may set it, never the request.
+  gigId?: mongoose.Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -34,6 +37,7 @@ const ConversationSchema: Schema = new Schema(
       label: { type: String },
       inviteId: { type: Schema.Types.ObjectId },
     },
+    gigId: { type: Schema.Types.ObjectId },
   },
   {
     timestamps: true,

@@ -1,10 +1,11 @@
 // src/tests/messagingContextBypass.test.ts
 //
 // Verifies that sendMessage bypasses the connection-active guard for
-// context-anchored (Choose-originated) conversations, while plain
+// context-anchored (Choose-originated) and gig conversations, while plain
 // DMs between non-connected users still reject.
 
 const mockConnectionFindOne = jest.fn();
+const mockConnectionExists = jest.fn();
 const mockConversationFindById = jest.fn();
 const mockConversationFindByIdAndUpdate = jest.fn();
 const mockMessageFindOne = jest.fn();
@@ -13,7 +14,10 @@ const mockUserFindById = jest.fn();
 
 jest.mock('../connections/connections.model', () => ({
     __esModule: true,
-    default: { findOne: (...a: any[]) => mockConnectionFindOne(...a) },
+    default: {
+        findOne: (...a: any[]) => mockConnectionFindOne(...a),
+        exists: (...a: any[]) => mockConnectionExists(...a),
+    },
 }));
 
 jest.mock('../connections/conversations.model', () => ({
@@ -127,5 +131,45 @@ describe('sendMessage — context-anchored bypass', () => {
         await expect(
             messagesService.sendMessage({ conversationId: 'conv1', senderId: SENDER, text: 'hello' })
         ).rejects.toThrow('MESSAGING_BLOCKED');
+    });
+});
+
+describe('sendMessage — after one of the two has blocked the other', () => {
+    it.each([
+        ['booking', makeConversation(true)],
+        ['invite', makeInviteConversation()],
+        ['gig', { ...makeConversation(false), gigId: 'gig1' }],
+    ])('stops in a %s chat', async (_kind, conversation) => {
+        mockConversationFindById.mockResolvedValue(conversation);
+        mockUserFindById.mockReturnValue(baseRecipientSettings('anyone'));
+        mockConnectionExists.mockResolvedValue({ _id: 'c1' });
+
+        await expect(
+            messagesService.sendMessage({ conversationId: 'conv1', senderId: SENDER, text: 'hello' })
+        ).rejects.toThrow('Cannot send message. Connection is not active.');
+        expect(mockConnectionExists).toHaveBeenCalledWith(expect.objectContaining({ status: 'blocked' }));
+        expect(mockMessageCreate).not.toHaveBeenCalled();
+    });
+});
+
+describe('sendMessage — gig conversations', () => {
+    const gigConversation = { ...makeConversation(false), gigId: 'gig1' };
+    const send = (senderId: string) => messagesService.sendMessage({ conversationId: 'conv1', senderId, text: 'hello' });
+
+    beforeEach(() => {
+        mockConversationFindById.mockResolvedValue(gigConversation);
+        mockConnectionFindOne.mockResolvedValue(null); // not connected
+        mockConnectionExists.mockResolvedValue(null);  // nobody blocked
+        mockUserFindById.mockReturnValue(baseRecipientSettings('connections'));
+    });
+
+    it('lets both sides write without being connected', async () => {
+        await expect(send(SENDER)).resolves.toMatchObject({ _id: 'msg1' });
+        await expect(send(OTHER)).resolves.toMatchObject({ _id: 'msg1' });
+    });
+
+    it('respects a recipient who has turned messages off', async () => {
+        mockUserFindById.mockReturnValue(baseRecipientSettings('none'));
+        await expect(send(SENDER)).rejects.toThrow('MESSAGING_BLOCKED');
     });
 });
