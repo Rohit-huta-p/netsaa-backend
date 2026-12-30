@@ -9,13 +9,14 @@ import Organizer from '../models/Organizer';
 import PasswordResetSession from '../models/PasswordResetSession';
 import { AuthRequest } from '../middleware/auth';
 import { registerSchema } from '../validators/register.dto';
+import { isText, isCode } from '../utils/input';
 import { emailQueue } from '../email/email.queue';
 import { diffRemovedUserMedia, requestMediaCleanup } from '../media/mediaCleanup';
 
 export const checkEmail = async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
-    if (!email) {
+    if (!isText(email)) {
       return res.status(400).json({ msg: 'Email is required' });
     }
 
@@ -34,7 +35,7 @@ export const checkEmail = async (req: Request, res: Response) => {
 export const checkPhone = async (req: Request, res: Response) => {
   try {
     const { phone } = req.body;
-    if (!phone) {
+    if (!isText(phone)) {
       return res.status(400).json({ msg: 'Phone number is required' });
     }
 
@@ -223,6 +224,9 @@ export const registerWithEmail = async (req: Request, res: Response) => {
 export const loginWithEmail = async (req: Request, res: Response) => {
   try {
     const { email, password } = req.body;
+    if (!isText(email) || !isText(password)) {
+      return res.status(400).json({ msg: 'Invalid credentials' });
+    }
     console.log("AUTH CONTROLLER: Logging in...")
     let user = await User.findOne({ email });
     if (!user) {
@@ -425,7 +429,7 @@ export const updateMe = async (req: AuthRequest, res: Response) => {
 export const forgotPassword = async (req: Request, res: Response) => {
   try {
     const { email } = req.body;
-    if (!email) {
+    if (!isText(email)) {
       return res.status(400).json({ msg: 'Email is required' });
     }
 
@@ -484,7 +488,7 @@ export const resetPassword = async (req: Request, res: Response) => {
   try {
     const { email, code, newPassword } = req.body;
 
-    if (!email || !code || !newPassword) {
+    if (!isText(email) || !isCode(code) || !isText(newPassword)) {
       return res.status(400).json({ msg: 'Email, code, and new password are required.' });
     }
 
