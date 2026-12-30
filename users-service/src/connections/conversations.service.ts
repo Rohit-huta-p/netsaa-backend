@@ -1,3 +1,4 @@
+import mongoose from 'mongoose';
 import Conversation from './conversations.model';
 
 class ConversationsService {
@@ -6,7 +7,7 @@ class ConversationsService {
             participants: userId,
         })
             .sort({ lastMessageAt: -1 })
-            .populate('participants', 'username email firstName lastName displayName profilePicture profileImageUrl');
+            .populate('participants', 'username firstName lastName displayName profilePicture profileImageUrl');
 
         return conversations;
     }
@@ -26,7 +27,7 @@ class ConversationsService {
         // Check if exists
         const existing = await Conversation.findOne({
             participants: { $all: [userId, recipientId] }
-        }).populate('participants', 'username email firstName lastName displayName profilePicture profileImageUrl');
+        }).populate('participants', 'username firstName lastName displayName profilePicture profileImageUrl');
 
         if (existing) return existing;
 
@@ -35,12 +36,14 @@ class ConversationsService {
             lastMessageAt: new Date()
         });
 
-        return conversation.populate('participants', 'username email firstName lastName displayName profilePicture profileImageUrl');
+        return conversation.populate('participants', 'username firstName lastName displayName profilePicture profileImageUrl');
     }
 
-    async getConversationById(id: string) {
-        return Conversation.findById(id)
-            .populate('participants', 'username email firstName lastName displayName profilePicture profileImageUrl');
+    /** Null when there is no such chat, or when `userId` isn't in it. */
+    async getConversationById(id: string, userId: string) {
+        if (!mongoose.isValidObjectId(id)) return null;
+        return Conversation.findOne({ _id: id, participants: userId })
+            .populate('participants', 'username firstName lastName displayName profilePicture profileImageUrl');
     }
 }
 

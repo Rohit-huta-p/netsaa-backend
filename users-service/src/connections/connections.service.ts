@@ -300,8 +300,8 @@ class ConnectionsService {
             status: 'accepted',
             $or: [{ requesterId: userId }, { recipientId: userId }],
         })
-            .populate('requesterId', 'displayName email profileImageUrl role')
-            .populate('recipientId', 'displayName email profileImageUrl role');
+            .populate('requesterId', 'displayName profileImageUrl role')
+            .populate('recipientId', 'displayName profileImageUrl role');
         return connections;
     }
 
@@ -351,8 +351,8 @@ class ConnectionsService {
             recipientId: userId,
             status: 'pending',
         })
-            .populate('requesterId', 'displayName email profileImageUrl role')
-            .populate('recipientId', 'displayName email profileImageUrl role');
+            .populate('requesterId', 'displayName profileImageUrl role')
+            .populate('recipientId', 'displayName profileImageUrl role');
 
         return requests;
     }
@@ -361,7 +361,7 @@ class ConnectionsService {
         const requests = await Connection.find({
             requesterId: userId,
             status: 'pending',
-        }).populate('recipientId', 'displayName email profileImageUrl role');
+        }).populate('recipientId', 'displayName profileImageUrl role');
 
         return requests;
     }

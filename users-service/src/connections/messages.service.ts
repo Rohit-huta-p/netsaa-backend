@@ -48,28 +48,28 @@ class MessagesService {
             throw new Error('Invalid conversation: only one participant found.');
         }
 
-        // Choose-originated booking threads AND accepted-invite threads are permitted
-        // without a prior connection. A client and the CL/artist they chose are NOT
-        // in the connection graph, but they must be able to speak in the anchored thread.
-        const isContextAnchored = !!(conversation.context?.requirementId || conversation.context?.inviteId);
+        // Choose-originated booking threads, accepted-invite threads AND gig threads (the
+        // poster and an applicant) are permitted without a prior connection. The two are NOT
+        // in the connection graph, but they must be able to speak in the anchored thread,
+        // unless one has blocked the other.
+        const isAnchored = !!(conversation.context?.requirementId || conversation.context?.inviteId || conversation.gigId);
+        const between = {
+            $or: [
+                { requesterId: senderId, recipientId: otherParticipantId },
+                { requesterId: otherParticipantId, recipientId: senderId },
+            ],
+        };
+        // Plain DM: require an accepted connection between the two parties.
+        const allowed = isAnchored
+            ? !(await Connection.exists({ ...between, status: 'blocked' }))
+            : await Connection.findOne({ ...between, status: 'accepted' });
 
-        if (!isContextAnchored) {
-            // Plain DM: require an accepted connection between the two parties.
-            const connection = await Connection.findOne({
-                $or: [
-                    { requesterId: senderId, recipientId: otherParticipantId },
-                    { requesterId: otherParticipantId, recipientId: senderId },
-                ],
-                status: 'accepted',
-            });
-
-            if (!connection) {
-                throw new Error('Cannot send message. Connection is not active.');
-            }
+        if (!allowed) {
+            throw new Error('Cannot send message. Connection is not active.');
         }
 
         // 3b. Enforce recipient's messaging preference
-        // - 'connections': already satisfied by step 3 (accepted connection exists)
+        // - 'connections': settled by step 3. Applying to a gig counts, so its poster may write.
         // - 'anyone': no restriction
         // - 'none': reject outright
         // NOTE: This does NOT block message history (getMessages) or conversation listing.

@@ -17,6 +17,8 @@ import { isApplicationDeadlinePassed } from '../utils/deadline';
 import { escapeRegex } from '../utils/escapeRegex';
 import { expandCityAliases } from '../utils/cityAliases';
 import { materialGigChanges } from '../utils/gigMaterialChanges';
+import { isAdult, isAdultOnly } from '../utils/adultOnly';
+import { pickPosterFields } from '../utils/posterFields';
 
 // Helper for standard response
 const sendResponse = (res: Response, status: number, data: any = null, message: string = 'OK', errors: any[] = []) => {
@@ -505,10 +507,12 @@ export const createGig = async (req: AuthRequest, res: Response, next: NextFunct
         }
 
         const newGig = await Gig.create({
-            ...req.body,
+            ...pickPosterFields(req.body),
             organizerId,
             posterRole,
             organizerSnapshot,
+            // The board sorts by this. Always set here, never taken from the request.
+            publishedAt: req.body.status === 'published' ? new Date() : undefined,
             createdAt: new Date(),
             updatedAt: new Date()
         });
@@ -613,8 +617,17 @@ export const applyToGig = async (req: AuthRequest, res: Response, next: NextFunc
         // JWT (req.user) carries primaryCity but not skills, so read the User
         // mirror once; cached.primaryCity is authoritative, JWT is the fallback.
         const applicantDoc: any = await User.findById(artistId)
-            .select('skills cached.primaryCity experienceLevel')
+            .select('skills cached.primaryCity experienceLevel dateOfBirth')
             .lean();
+
+        if (isAdultOnly(gig) && !isAdult(applicantDoc?.dateOfBirth)) {
+            await session.abortTransaction();
+            session.endSession();
+            return sendResponse(res, 403, null, applicantDoc?.dateOfBirth
+                ? 'This gig is for artists aged 18 and over'
+                : 'This gig is for artists aged 18 and over. Your profile has no date of birth, so contact support to add it');
+        }
+
         const extras = artistSnapshotExtras(applicantDoc, req.user.primaryCity);
 
         // Create Application
@@ -788,6 +801,16 @@ export const updateApplicationStatus = async (req: AuthRequest, res: Response, n
             await session.abortTransaction();
             session.endSession();
             return sendResponse(res, 400, null, 'Cannot remove a hire on an expired gig');
+        }
+
+        // The nudity level can change after someone applied, so check again at hire.
+        if (status === 'hired' && isAdultOnly(gig)) {
+            const artist: any = await User.findById(application.artistId).select('dateOfBirth').lean();
+            if (!isAdult(artist?.dateOfBirth)) {
+                await session.abortTransaction();
+                session.endSession();
+                return sendResponse(res, 403, null, 'This gig is 18+ only, and this artist is under 18 or has no date of birth on NETSA');
+            }
         }
 
         // Perform Update
@@ -976,21 +999,26 @@ export const updateGig = async (req: AuthRequest, res: Response, next: NextFunct
             return sendResponse(res, 403, null, 'Not authorized to update this gig');
         }
 
-        // Prevent updating immutable fields if necessary, or just rely on payload
-        // Ideally we should sanitize req.body, but for now we trust the schema validation (if any) or just spread
-        // The service usually handles partial updates via PATCH
+        const changes = pickPosterFields(req.body);
 
         // Re-geocode when the location is part of this update (best-effort).
-        if (req.body.location && (req.body.location.address || req.body.location.city)) {
-            const geo = await geocodeLocation(req.body.location);
-            if (geo) req.body.location.geo = geo;
+        if (changes.location && (changes.location.address || changes.location.city)) {
+            const geo = await geocodeLocation(changes.location);
+            if (geo) changes.location.geo = geo;
         }
 
         // Capture the pre-update status so we only fan out on the draft→published
         // transition (first publish), not on edits to an already-published gig.
         const wasPublished = gig.status === 'published';
 
-        const updatedGig = await Gig.findByIdAndUpdate(gigId, req.body, {
+        // First publish sets the date the board sorts by; later edits and reopening
+        // keep it. Gigs that went live before this existed get their posting date,
+        // so an edit doesn't move them to the top.
+        if (changes.status === 'published' && !gig.publishedAt) {
+            changes.publishedAt = gig.status === 'draft' ? new Date() : gig.createdAt;
+        }
+
+        const updatedGig = await Gig.findByIdAndUpdate(gigId, changes, {
             new: true,
             runValidators: true
         });

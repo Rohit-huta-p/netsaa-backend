@@ -3,8 +3,8 @@
  * "edited published gig → notify applicants" bell (gig.updated).
  *
  * "Material" = the facts an applicant decided to apply on: date (schedule),
- * pay (compensation), location, and application deadline. A title/description
- * tweak is deliberately NOT material.
+ * pay (compensation), location, application deadline, and a model gig's nudity
+ * level. A title/description tweak is deliberately NOT material.
  *
  * The comparison must absorb benign noise so a plain re-save never bells
  * applicants. `findByIdAndUpdate` replaces nested objects wholesale (key order
@@ -57,6 +57,9 @@ function canonicalJson(value: any): string {
     return JSON.stringify(canonicalize(value));
 }
 
+/** No level means None, so re-saving an older gig is not a change. */
+const nudityLevel = (gig: any): string => gig.modelDetails?.nudityLevel || 'None';
+
 /**
  * Compare a gig's material fields before vs after an update.
  * @returns the human labels of the fields that actually changed, in field
@@ -64,7 +67,9 @@ function canonicalJson(value: any): string {
  */
 export function materialGigChanges(before: any, after: any): string[] {
     if (!before || !after) return [];
-    return GIG_MATERIAL_FIELDS
+    const changed = GIG_MATERIAL_FIELDS
         .filter(({ key }) => canonicalJson(before[key]) !== canonicalJson(after[key]))
         .map(({ label }) => label);
+    if (nudityLevel(before) !== nudityLevel(after)) changed.push('nudity level');
+    return changed;
 }

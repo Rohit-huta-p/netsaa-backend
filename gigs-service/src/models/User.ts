@@ -46,6 +46,7 @@ export interface IUser extends Document {
     experienceLevel?: 'beginner' | 'intermediate' | 'professional';
     artistType?: string;
     instagramHandle?: string;
+    dateOfBirth?: Date;
 
     // Physical Attributes
     age?: string;
@@ -111,6 +112,7 @@ const UserSchema = new Schema<IUser>(
         experienceLevel: { type: String }, // read-only mirror of the users-service enum
         artistType: { type: String },
         instagramHandle: { type: String },
+        dateOfBirth: { type: Date }, // read-only mirror of the users-service field
 
         // Physical Attributes
         age: { type: String },
