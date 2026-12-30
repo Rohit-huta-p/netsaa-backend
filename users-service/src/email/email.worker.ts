@@ -13,8 +13,21 @@ import { Worker, Job, UnrecoverableError } from 'bullmq';
 import { redisConnection, EmailJobData, EmailJobName, WelcomeEmailJob, PasswordResetEmailJob, EmailVerifyJob } from './email.queue';
 import { emailService } from './email.service';
 import { renderWelcomeEmail, renderPasswordResetEmail, renderEmailVerifyEmail } from './email.templates';
+import { maskEmail } from '../utils/mask';
 
 const QUEUE_NAME = 'emailQueue';
+
+/**
+ * Logs name the job and userId and use a masked recipient. Never the code, and
+ * never the full address: provider errors can echo it ("<a@b.com>: Recipient
+ * address rejected"), so error messages are scrubbed too.
+ */
+function scrub(message: string, data?: Partial<{ email: string; code: string }>): string {
+    // Any address, not only this job's: a provider may echo it back re-cased.
+    let out = message.replace(/[^\s<>"(),:;]+@[^\s<>"(),:;]+/g, (address) => maskEmail(address));
+    if (data?.code) out = out.split(data.code).join('******');
+    return out;
+}
 
 /* ══════════════════════════════════════════
  *  JOB PROCESSOR
@@ -23,7 +36,7 @@ const QUEUE_NAME = 'emailQueue';
  *  Throwing UnrecoverableError = immediately move to failed (no retry).
  * ══════════════════════════════════════════ */
 
-async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Promise<void> {
+export async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Promise<void> {
     console.log(`[EmailWorker] ▶ Processing job "${job.name}" id=${job.id} attempt=${job.attemptsMade + 1}/3`);
 
     try {
@@ -48,7 +61,7 @@ async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Prom
                     text: template.text,
                 });
 
-                console.log(`[EmailWorker] ✓ welcome-email sent to ${email} (userId=${job.data.userId})`);
+                console.log(`[EmailWorker] ✓ welcome-email sent (userId=${job.data.userId}, to=${maskEmail(email)})`);
                 break;
             }
 
@@ -70,7 +83,7 @@ async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Prom
                     text: template.text,
                 });
 
-                console.log(`[EmailWorker] ✓ password-reset email sent to ${email} (userId=${job.data.userId})`);
+                console.log(`[EmailWorker] ✓ password-reset email sent (userId=${job.data.userId}, to=${maskEmail(email)})`);
                 break;
             }
 
@@ -92,7 +105,7 @@ async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Prom
                     text: template.text,
                 });
 
-                console.log(`[EmailWorker] ✓ email-verify email sent to ${email} (userId=${job.data.userId})`);
+                console.log(`[EmailWorker] ✓ email-verify email sent (userId=${job.data.userId}, to=${maskEmail(email)})`);
                 break;
             }
 
@@ -116,7 +129,7 @@ async function processEmailJob(job: Job<EmailJobData, void, EmailJobName>): Prom
 
         console.error(
             `[EmailWorker] ✗ Job "${job.name}" id=${job.id} failed (${level}):`,
-            err.message
+            scrub(String(err?.message), job.data)
         );
 
         throw err; // must rethrow — swallowing hides from BullMQ retry logic
@@ -156,7 +169,7 @@ export function startEmailWorker(): void {
         const attemptsLeft = (job?.opts?.attempts ?? 3) - (job?.attemptsMade ?? 0);
         console.error(
             `[EmailWorker] ✗ Failed job "${job?.name}" id=${job?.id} ` +
-            `| attemptsLeft=${attemptsLeft} | reason: ${err.message}`
+            `| attemptsLeft=${attemptsLeft} | reason: ${scrub(String(err?.message), job?.data)}`
         );
     });
 

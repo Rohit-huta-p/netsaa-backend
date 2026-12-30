@@ -11,6 +11,9 @@
  * ───────────────────────────────────────────── */
 
 import nodemailer, { Transporter } from 'nodemailer';
+import { maskEmail } from '../utils/mask';
+
+// Logs carry only a masked recipient: never the subject or body.
 
 export interface SendMailOptions {
     to: string;
@@ -41,7 +44,7 @@ async function sendViaSendGrid(opts: SendMailOptions, from: string): Promise<voi
         text: opts.text,
     });
 
-    console.log(`[EmailService][SendGrid] Sent "${opts.subject}" → ${opts.to}`);
+    console.log(`[EmailService][SendGrid] Sent → ${maskEmail(opts.to)}`);
 }
 
 /* ──────────────────────────────────
@@ -64,7 +67,7 @@ async function sendViaPostmark(opts: SendMailOptions, from: string): Promise<voi
         MessageStream: 'outbound',
     });
 
-    console.log(`[EmailService][Postmark] Sent "${opts.subject}" → ${opts.to}`);
+    console.log(`[EmailService][Postmark] Sent → ${maskEmail(opts.to)}`);
 }
 
 /* ──────────────────────────────────
@@ -103,7 +106,7 @@ async function sendViaSmtp(opts: SendMailOptions, from: string): Promise<void> {
         text: opts.text,
     });
 
-    console.log(`[EmailService][SMTP] Sent "${opts.subject}" → ${opts.to} (${info.messageId})`);
+    console.log(`[EmailService][SMTP] Sent → ${maskEmail(opts.to)} (${info.messageId})`);
 }
 
 /* ──────────────────────────────────

@@ -302,7 +302,6 @@ class ConnectionsService {
         })
             .populate('requesterId', 'displayName email profileImageUrl role')
             .populate('recipientId', 'displayName email profileImageUrl role');
-        console.log("Connections:", connections);
         return connections;
     }
 
