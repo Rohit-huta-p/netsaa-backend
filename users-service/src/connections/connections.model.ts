@@ -5,6 +5,10 @@ export interface IConnection extends Document {
     recipientId: mongoose.Types.ObjectId;
     status: 'pending' | 'accepted' | 'rejected' | 'blocked';
     message?: string;
+    /** Whose block it is while status is 'blocked': both ids if each blocked the other. */
+    blockedBy?: mongoose.Types.ObjectId[];
+    /** Set while blocked if the two were connected, so that unblocking can put that back. */
+    wasConnected?: boolean;
     createdAt: Date;
     updatedAt: Date;
 }
@@ -33,9 +37,17 @@ const ConnectionSchema: Schema = new Schema(
             type: String,
             required: false,
         },
+        blockedBy: {
+            type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'User' }],
+            default: undefined,
+        },
+        wasConnected: Boolean,
     },
     {
         timestamps: true,
+        // A save fails if someone else changed the record after it was read. Without this, a
+        // request sent at the same moment as a block could write over the block.
+        optimisticConcurrency: true,
     }
 );
 
