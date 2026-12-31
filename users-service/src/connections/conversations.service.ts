@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import Conversation from './conversations.model';
+import Message from './messages.model';
 
 class ConversationsService {
     async listUserConversations(userId: string) {
@@ -9,7 +10,32 @@ class ConversationsService {
             .sort({ lastMessageAt: -1 })
             .populate('participants', 'username firstName lastName displayName profilePicture profileImageUrl');
 
-        return conversations;
+        // Unread-per-thread for this user, in ONE aggregation (not a query per chat).
+        // A message is unread for me when I didn't send it and I'm not yet in its `seenBy`.
+        // An aggregation `$match` does NOT auto-cast the way a Mongoose query does, so the
+        // id must be a real ObjectId — a raw string would never equal the stored ObjectIds
+        // in `senderId`/`seenBy`, and every message would be counted.
+        const selfId = new mongoose.Types.ObjectId(userId);
+        const ids = conversations.map((c) => c._id);
+        const counts = await Message.aggregate([
+            {
+                $match: {
+                    conversationId: { $in: ids },
+                    senderId: { $ne: selfId },
+                    seenBy: { $ne: selfId },
+                },
+            },
+            { $group: { _id: '$conversationId', count: { $sum: 1 } } },
+        ]);
+
+        const unreadByConversation = new Map<string, number>(
+            counts.map((c: { _id: mongoose.Types.ObjectId; count: number }) => [String(c._id), c.count]),
+        );
+
+        return conversations.map((c) => ({
+            ...c.toJSON(),
+            unreadCount: unreadByConversation.get(String(c._id)) ?? 0,
+        }));
     }
 
     // Note: This method might be redundant if MessagesService updates conversation directly,

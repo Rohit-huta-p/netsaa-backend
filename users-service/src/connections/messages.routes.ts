@@ -20,11 +20,12 @@ router.get(
 );
 
 router.patch(
-    '/:messageId/seen',
+    // Param is `:conversationId` (the controller + markMessagesSeen read `conversationId`).
+    // It was `:messageId`, so `req.params.conversationId` was undefined and nothing was ever
+    // marked read. `ensureConversationAccess` refuses non-participants, same as the routes above.
+    '/:conversationId/seen',
     protect,
-    // ensureConversationAccess is skipped here because we don't have conversationId in params
-    // and markSeen likely validates user authorization implicitly via service or doesn't strictly need it
-    // if the user is just marking their own seen status.
+    ensureConversationAccess,
     MessagesController.markSeen
 );
 
