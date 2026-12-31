@@ -3,6 +3,7 @@ import { Response } from 'express';
 import jwt from 'jsonwebtoken';
 import User from '../models/User';
 import { AuthRequest } from '../middleware/auth';
+import { CLIENT_ROLE_ENABLED } from '../config/clientRole';
 
 const VALID_ROLES = ['client', 'creative_lead', 'artist'] as const;
 type Role = (typeof VALID_ROLES)[number];
@@ -21,6 +22,16 @@ export const switchRole = async (req: AuthRequest, res: Response) => {
             return res.status(400).json({
                 success: false,
                 message: `role must be one of: ${VALID_ROLES.join(', ')}`,
+            });
+        }
+
+        // Client role is hidden/deferred — nobody may switch INTO it (see
+        // src/config/clientRole.ts). Switching OUT of client to Artist/CL is
+        // unaffected. Flip CLIENT_ROLE_ENABLED to re-enable.
+        if (!CLIENT_ROLE_ENABLED && role === 'client') {
+            return res.status(400).json({
+                success: false,
+                message: 'The Client role is not available',
             });
         }
 
