@@ -65,14 +65,20 @@ export const handleMessagingEvents = (socket: Socket, io: Server) => {
         leaveConversation(socket, conversationId);
     });
 
-    socket.on(SOCKET_EVENTS.TYPING.START, (conversationId: string) => {
-        // SECURITY: We only emit to the specific room `conversation:{id}`.
-        // Since clients can only join rooms they are authorized for (checked in joinConversation),
-        // this ensures no cross-conversation leakage.
+    socket.on(SOCKET_EVENTS.TYPING.START, (payload: any) => {
+        const conversationId = typeof payload === 'object' && payload?.conversationId ? payload.conversationId : payload;
+        // SECURITY: only relay into a room the sender has actually joined. joinConversation
+        // (socket.rooms.ts) DB-checks participation before adding the socket to
+        // `conversation:<id>`, so room membership IS the authorization signal. Without this
+        // check a client could emit typing for any conversation id it names and spray the
+        // indicator into threads it isn't part of.
+        if (!conversationId || !socket.rooms.has(`conversation:${conversationId}`)) return;
         socket.to(`conversation:${conversationId}`).emit(SOCKET_EVENTS.TYPING.START, conversationId, user._id);
     });
 
-    socket.on(SOCKET_EVENTS.TYPING.STOP, (conversationId: string) => {
+    socket.on(SOCKET_EVENTS.TYPING.STOP, (payload: any) => {
+        const conversationId = typeof payload === 'object' && payload?.conversationId ? payload.conversationId : payload;
+        if (!conversationId || !socket.rooms.has(`conversation:${conversationId}`)) return;
         socket.to(`conversation:${conversationId}`).emit(SOCKET_EVENTS.TYPING.STOP, conversationId, user._id);
     });
 
