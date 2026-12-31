@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
-import ConnectionsService from './connections.service';
+import ConnectionsService, { retryOnConflict } from './connections.service';
 import { AuthRequest } from '../middleware/auth';
+
+// Lower case only: blocks compare ids as text, and in capitals your own id wouldn't look like yours.
+const USER_ID = /^[0-9a-f]{24}$/;
 
 class ConnectionsController {
     async sendConnectionRequest(req: AuthRequest, res: Response) {
@@ -13,11 +16,11 @@ class ConnectionsController {
 
             const requesterId = req.user._id.toString();
 
-            const connection = await ConnectionsService.sendRequest(
+            const connection = await retryOnConflict(() => ConnectionsService.sendRequest(
                 requesterId,
                 recipientId,
                 message
-            );
+            ));
 
             return res.status(201).json({
                 success: true,
@@ -70,10 +73,10 @@ class ConnectionsController {
             const { connectionId } = req.params;
             const currentUserId = req.user._id.toString();
 
-            const connection = await ConnectionsService.rejectRequest(
+            const connection = await retryOnConflict(() => ConnectionsService.rejectRequest(
                 connectionId,
                 currentUserId
-            );
+            ));
 
             return res.status(200).json({
                 success: true,
@@ -126,14 +129,14 @@ class ConnectionsController {
             const { connectionId } = req.params;
             const currentUserId = req.user._id.toString();
 
-            const connection = await ConnectionsService.blockUser(
+            await ConnectionsService.blockUser(
                 connectionId,
                 currentUserId
             );
 
             return res.status(200).json({
                 success: true,
-                data: connection,
+                data: { blocked: true },
             });
         } catch (error: any) {
             // Honor a ConnectionError's status (404 gone / 409 already-resolved /
@@ -242,6 +245,58 @@ class ConnectionsController {
             });
         }
     }
+
+    /** POST /connections/block/:userId — block someone, connected or not. */
+    async blockByUserId(req: AuthRequest, res: Response) {
+        try {
+            if (!req.user) {
+                return res.status(401).json({ success: false, message: 'Not authorized' });
+            }
+            const { userId } = req.params;
+            if (!userId?.match(USER_ID)) {
+                return res.status(400).json({ success: false, message: 'Invalid user ID' });
+            }
+            await ConnectionsService.blockByUserId(req.user._id.toString(), userId);
+            return res.status(200).json({ success: true, data: { blocked: true } });
+        } catch (error: any) {
+            return res.status(error?.status ?? 400).json({ success: false, message: error.message });
+        }
+    }
+
+    /** DELETE /connections/block/:userId — lift the caller's own block. */
+    async unblockByUserId(req: AuthRequest, res: Response) {
+        try {
+            if (!req.user) {
+                return res.status(401).json({ success: false, message: 'Not authorized' });
+            }
+            const { userId } = req.params;
+            if (!userId?.match(USER_ID)) {
+                return res.status(400).json({ success: false, message: 'Invalid user ID' });
+            }
+            await ConnectionsService.unblockByUserId(req.user._id.toString(), userId);
+            return res.status(200).json({ success: true, data: { blocked: false } });
+        } catch (error: any) {
+            return res.status(error?.status ?? 400).json({ success: false, message: error.message });
+        }
+    }
+
+    /** GET /connections/block/:userId — whether the caller blocked this person. */
+    async getBlockStatus(req: AuthRequest, res: Response) {
+        try {
+            if (!req.user) {
+                return res.status(401).json({ success: false, message: 'Not authorized' });
+            }
+            const { userId } = req.params;
+            if (!userId?.match(USER_ID)) {
+                return res.status(400).json({ success: false, message: 'Invalid user ID' });
+            }
+            const blocked = await ConnectionsService.hasBlocked(req.user._id.toString(), userId);
+            return res.status(200).json({ success: true, data: { blocked } });
+        } catch (error: any) {
+            return res.status(error?.status ?? 400).json({ success: false, message: error.message });
+        }
+    }
+
     /** GET /connections/count/:userId — a user's accepted-connection count. */
     async getConnectionCount(req: AuthRequest, res: Response) {
         try {

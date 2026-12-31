@@ -1,9 +1,39 @@
 import mongoose from 'mongoose';
-import Connection from './connections.model';
+import Connection, { IConnection } from './connections.model';
 import Conversation from './conversations.model';
 import { notificationEvents, Notification, ConnectionSubtype } from '../notifications';
 import { ConnectionError } from './connections.errors';
 import User from '../models/User';
+
+/** The record of these two people, whichever of them sent the request. */
+const between = (a: string, b: string) => ({
+    $or: [
+        { requesterId: a, recipientId: b },
+        { requesterId: b, recipientId: a },
+    ],
+});
+
+const findBlock = (a: string, b: string) => Connection.findOne({ ...between(a, b), status: 'blocked' });
+
+/** Whose block it is. One made before we kept `blockedBy` can't say, so it counts as both people's. */
+const blockersOf = (record: IConnection | null): string[] => {
+    if (record?.status !== 'blocked') return [];
+    return (record.blockedBy?.length ? record.blockedBy : [record.requesterId, record.recipientId]).map(String);
+};
+
+/** Deletes a record, unless a block has taken it over since it was read. */
+const deleteUnlessBlocked = (id: unknown) => Connection.deleteOne({ _id: id, status: { $ne: 'blocked' } });
+
+/** Runs `change` again if someone else changed or added the pair's record in the meantime. */
+export async function retryOnConflict<T>(change: () => Promise<T>, triesLeft = 5): Promise<T> {
+    try {
+        return await change();
+    } catch (err: any) {
+        const conflict = err?.code === 11000 || err?.name === 'VersionError';
+        if (!conflict || triesLeft <= 1) throw err;
+        return retryOnConflict(change, triesLeft - 1);
+    }
+}
 
 class ConnectionsService {
     async sendRequest(requesterId: string, recipientId: string, message?: string) {
@@ -11,16 +41,11 @@ class ConnectionsService {
             throw new ConnectionError('Cannot send connection request to self.', 400);
         }
 
-        const existingConnection = await Connection.findOne({
-            $or: [
-                { requesterId, recipientId },
-                { requesterId: recipientId, recipientId: requesterId },
-            ],
-        });
+        const existingConnection = await Connection.findOne(between(requesterId, recipientId));
 
         if (existingConnection) {
             if (existingConnection.status === 'blocked') {
-                throw new ConnectionError('Unable to send request. You are blocked.', 403); // Generic message for privacy/safety
+                throw new ConnectionError('Unable to send request.', 403); // Doesn't say who blocked whom
             }
 
             // A previously DECLINED request must be re-sendable. reject() leaves the
@@ -65,6 +90,12 @@ class ConnectionsService {
             status: 'pending',
             message,
         });
+
+        // They may have blocked each other while the request was being saved.
+        if (await findBlock(requesterId, recipientId)) {
+            await deleteUnlessBlocked(newConnection._id);
+            throw new ConnectionError('Unable to send request.', 403);
+        }
 
         // Emit event for notification system (fire-and-forget)
         notificationEvents.emitConnectionRequested({
@@ -238,7 +269,7 @@ class ConnectionsService {
 
         // pending (normal) or rejected (defensive) → remove the row so a fresh
         // request can be sent later with no leftover state.
-        await Connection.findByIdAndDelete(connectionId);
+        await deleteUnlessBlocked(connectionId);
 
         // Best-effort: drop the recipient's pending "connection request" notification
         // so it doesn't linger as an actionable card for a request that's gone.
@@ -254,6 +285,87 @@ class ConnectionsService {
         return connection;
     }
 
+    /**
+     * Blocks someone, connected or not. The block is kept on the pair's own record, because
+     * that is where sendMessage and sendRequest look for it.
+     */
+    async blockByUserId(currentUserId: string, userId: string) {
+        if (currentUserId === userId) {
+            throw new ConnectionError("You can't block yourself.", 400);
+        }
+        if (!(await User.exists({ _id: userId }))) {
+            throw new ConnectionError('User not found.', 404);
+        }
+
+        // A block always points the same way, whoever makes it. If both block at the same moment,
+        // the unique index then refuses a second record and the later block joins the first.
+        const [requesterId, recipientId] = [currentUserId, userId].sort();
+
+        await retryOnConflict(async () => {
+            const records = await Connection.find(between(currentUserId, userId));
+            const record = records.find((r) => r.requesterId.toString() === requesterId) ?? records[0] ?? new Connection();
+
+            record.set({
+                requesterId,
+                recipientId,
+                status: 'blocked',
+                blockedBy: [...new Set([...records.flatMap(blockersOf), currentUserId])],
+                wasConnected: records.some((r) => r.wasConnected || r.status === 'accepted'),
+            });
+            await record.save();
+        });
+
+        // A pair keeps one record. One that points the other way is a leftover, or a request
+        // saved just now.
+        await Connection.deleteMany({ requesterId: recipientId, recipientId: requesterId });
+
+        // Best-effort: a request between them can't be answered any more.
+        try {
+            await Notification.deleteMany({
+                subtype: ConnectionSubtype.REQUEST,
+                $or: [
+                    { userId: currentUserId, actorId: userId },
+                    { userId, actorId: currentUserId },
+                ],
+            });
+        } catch (err) {
+            console.warn('[ConnectionsService] failed to clear request notifications on block', err);
+        }
+    }
+
+    /** Lifts the caller's own block. If the other person blocked too, theirs stays. */
+    async unblockByUserId(currentUserId: string, userId: string) {
+        await retryOnConflict(async () => {
+            const record = await findBlock(currentUserId, userId);
+            const blockers = blockersOf(record);
+
+            // Same answer whether the other person blocked or nobody did, so it gives nothing away.
+            if (!record || !blockers.includes(currentUserId)) {
+                throw new ConnectionError("You haven't blocked this person.", 404);
+            }
+
+            const others = blockers.filter((id) => id !== currentUserId);
+            if (others.length) {
+                record.set({ blockedBy: others });
+            } else {
+                // 'rejected' rather than deleted: either can send a request again, and a block the
+                // other person is making right now can't be deleted along with the record.
+                record.set({
+                    status: record.wasConnected ? 'accepted' : 'rejected',
+                    blockedBy: undefined,
+                    wasConnected: undefined,
+                });
+            }
+            await record.save();
+        });
+    }
+
+    /** Whether the caller blocked this person. Never says that the other person blocked them. */
+    async hasBlocked(currentUserId: string, userId: string) {
+        return blockersOf(await findBlock(currentUserId, userId)).includes(currentUserId);
+    }
+
+    /** Blocks by connection id. Kept for app versions that were installed before blockByUserId. */
     async blockUser(connectionId: string, currentUserId: string) {
         const connection = await Connection.findById(connectionId);
 
@@ -269,16 +381,15 @@ class ConnectionsService {
             throw new ConnectionError('You are not authorized to block this connection.', 403);
         }
 
-        connection.status = 'blocked';
-        await connection.save();
-
-        return connection;
+        const ids = [connection.requesterId.toString(), connection.recipientId.toString()];
+        await this.blockByUserId(currentUserId, ids.find((id) => id !== currentUserId)!);
     }
 
     async removeConnection(connectionId: string, currentUserId: string) {
         const connection = await Connection.findById(connectionId);
 
-        if (!connection) {
+        // A block isn't a connection. Deleting it here would let the blocked person out.
+        if (!connection || connection.status === 'blocked') {
             throw new ConnectionError('Connection not found.', 404);
         }
 
@@ -290,7 +401,7 @@ class ConnectionsService {
             throw new ConnectionError('You are not authorized to remove this connection.', 403);
         }
 
-        await Connection.findByIdAndDelete(connectionId);
+        await deleteUnlessBlocked(connectionId);
 
         return connection;
     }

@@ -9,6 +9,9 @@ router.patch('/:connectionId/accept', protect, ConnectionsController.acceptConne
 router.patch('/:connectionId/reject', protect, ConnectionsController.rejectConnection);
 router.patch('/:connectionId/withdraw', protect, ConnectionsController.withdrawConnection);
 router.patch('/:connectionId/block', protect, ConnectionsController.blockConnection);
+router.get('/block/:userId', protect, ConnectionsController.getBlockStatus);
+router.post('/block/:userId', protect, ConnectionsController.blockByUserId);
+router.delete('/block/:userId', protect, ConnectionsController.unblockByUserId);
 router.get('/requests/sent', protect, ConnectionsController.listSentRequests);
 router.get('/requests', protect, ConnectionsController.listRequests);
 router.get('/', protect, ConnectionsController.listConnections);

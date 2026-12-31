@@ -9,7 +9,7 @@
 const mockFindOne = jest.fn();
 const mockCreate = jest.fn();
 const mockFindById = jest.fn();
-const mockFindByIdAndDelete = jest.fn();
+const mockDeleteOne = jest.fn();
 
 jest.mock('../connections/connections.model', () => ({
     __esModule: true,
@@ -17,7 +17,7 @@ jest.mock('../connections/connections.model', () => ({
         findOne: (...a: any[]) => mockFindOne(...a),
         create: (...a: any[]) => mockCreate(...a),
         findById: (...a: any[]) => mockFindById(...a),
-        findByIdAndDelete: (...a: any[]) => mockFindByIdAndDelete(...a),
+        deleteOne: (...a: any[]) => mockDeleteOne(...a),
     },
 }));
 
@@ -120,11 +120,10 @@ describe('ConnectionsService.withdrawRequest', () => {
 
     it('pending → deletes the row and clears the recipient notification', async () => {
         mockFindById.mockResolvedValue(makeExisting('pending'));
-        mockFindByIdAndDelete.mockResolvedValue(undefined);
 
         await connectionsService.withdrawRequest('conn-1', A);
 
-        expect(mockFindByIdAndDelete).toHaveBeenCalledWith('conn-1');
+        expect(mockDeleteOne).toHaveBeenCalledWith(expect.objectContaining({ _id: 'conn-1' }));
         expect(mockNotifDeleteMany).toHaveBeenCalledTimes(1);
     });
 });
